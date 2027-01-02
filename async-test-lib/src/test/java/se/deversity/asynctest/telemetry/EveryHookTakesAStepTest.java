@@ -52,7 +52,7 @@ class EveryHookTakesAStepTest {
     private static final Set<String> NO_OPERATION = Set.of(
             "adapt", "adaptInterruptible", "atomicIncremented", "atomicObserved", "atomicPublished", "atomicRead", "atomicReferenceStored",
             "atomicReplaced", "atomicStored", "atomicSwapped", "awaitResultTested", "collecting", "completionStarting", "computeEnded",
-            "computeStarting", "counterAdded", "counterSwapped", "execEnded", "executorsCallable", "fieldCounterAdded",
+            "computeStarting", "counterAdded", "counterSwapped", "decorateTaskWoven", "execEnded", "executorsCallable", "fieldCounterAdded",
             "fieldCounterSwapped", "flagLoaded", "flagStored", "futureTaskDone", "longCounterAdded",
             "longCounterSwapped", "longFieldCounterAdded", "longFieldCounterSwapped", "offerResultDiscarded",
             "partEnded", "polled", "poolSuperCallsWoven", "poolTask", "poolTaskOverrideWoven", "poolTerminating",

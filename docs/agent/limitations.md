@@ -109,8 +109,8 @@ or `lock::lock` compiles to an `invokedynamic`, and the JVM makes the call from 
   forwarded: a thread a worker starts through a woven `Thread.start`, `Thread.Builder` start or
   `Thread.startVirtualThread` (#834), and a pool thread while it runs a task a worker submitted
   to a JDK executor (#745), registered as a dependent `CompletableFuture` stage, or executed on a
-  `ThreadPoolExecutor` (#1155), `ForkJoinPool`, `ScheduledThreadPoolExecutor` or virtual-thread-per-task
-  executor (#741), or an `Executors.unconfigurable*` wrapper around one that a woven call made (#1107),
+  `ThreadPoolExecutor` (#1155), `ForkJoinPool`, `ScheduledThreadPoolExecutor` (a class of your own that
+  extends it included, #2294) or virtual-thread-per-task executor (#741), or an `Executors.unconfigurable*` wrapper around one that a woven call made (#1107),
   or a `java.util.Timer` thread while it runs a `TimerTask` a woven `schedule` or
   `scheduleAtFixedRate` recorded, when the task's class is woven (its `run()` is bracketed; #1351),
   or a wrapper an `Executors` factory built around one, such as `newSingleThreadExecutor`'s (#1269),
@@ -143,7 +143,10 @@ or `lock::lock` compiles to an `invokedynamic`, and the JVM makes the call from 
   `shutdownNow`, `beforeExecute` or `afterExecute` outside `includes=`, or on a pool with a
   `PriorityBlockingQueue`, a `DelayQueue` or a queue built from scratch (#2227), included, are treated as
   noise and dropped; so are the tasks of a pool whose `RejectedExecutionHandler` is made outside
-  `includes=`, or is a reference to another class's method or to one a subclass can override (#1238). To observe a `ThreadPoolExecutor`'s task, the run's
+  `includes=`, or is a reference to another class's method or to one a subclass can override (#1238); and so are
+  the tasks of a `ScheduledThreadPoolExecutor` subclass with an `execute`, `submit`, `invokeAll`, `invokeAny`,
+  `newTaskFor` or scheduling method of its own, as Netty's `UnorderedThreadPoolEventExecutor` has, or a
+  `decorateTask` outside `includes=`, and of a `ForkJoinPool` subclass (#2294). To observe a `ThreadPoolExecutor`'s task, the run's
   `execute` queues a wrapper around it. The woven `shutdownNow`, `remove` and `getQueue()` give back
   and find your own task, and a woven `beforeExecute`, `afterExecute` or `rejectedExecution` is handed
   it (#1173). A queue you cast to its own class, or read with `super.getQueue()`, is the pool's own and

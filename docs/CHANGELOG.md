@@ -39,6 +39,14 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Fixed
 
+- **With the agent, the tasks of a scheduler of your own class are followed** (#2294). A task given to a
+  `ScheduledThreadPoolExecutor` was part of the run only when the scheduler was of exactly that class. With a subclass a
+  race between its tasks was missed, by `execute`, `submit` and every `schedule` form, and a correct program that read a
+  task which the shutdown had cancelled was reported. In the newest jar of each of 3,631 artifacts in a local Maven
+  repository 31 classes extend it, and 19 of those override nothing that is handed a task. A `decorateTask` of your own, as Spring's
+  `ThreadPoolTaskScheduler` has, is handed the task you gave when the agent weaves its class. A class with a scheduling
+  method of its own is left alone as before. On JDK 25 and later the tasks a `ForkJoinPool` schedules are followed too. A
+  task cancelled by a `set...AfterShutdownPolicy(false)` on a scheduler that is shut down comes after that call.
 - **The README's first example passed on the race it shows** (#2371). It set `failOn = FailOn.CRITICAL` and said that
   makes a finding fail the test, but the race is `HIGH`, so the run printed it and was green. It says
   `FailOn.HIGH` now, in the Maven and the Gradle quick start.

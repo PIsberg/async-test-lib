@@ -60,6 +60,16 @@ class DiscardedOfferWeavingTest {
             return f.completeOnTimeout(value, timeout, unit);
         }
 
+        public static void setExecuteExistingDelayedTasksAfterShutdownPolicy(
+                java.util.concurrent.ScheduledThreadPoolExecutor s, boolean value) {
+            s.setExecuteExistingDelayedTasksAfterShutdownPolicy(value);
+        }
+
+        public static void setContinueExistingPeriodicTasksAfterShutdownPolicy(
+                java.util.concurrent.ScheduledThreadPoolExecutor s, boolean value) {
+            s.setContinueExistingPeriodicTasksAfterShutdownPolicy(value);
+        }
+
         public static void acquire(Semaphore s) throws InterruptedException {
             s.acquire();
         }

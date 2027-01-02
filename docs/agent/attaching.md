@@ -734,7 +734,7 @@ scheduled from inside a pass of the drain, taken or not, after a gated hand-off 
 another class (#2148). The pass knows its gate only on the JDK's own executors: a task the woven
 `execute` or `submit(Runnable)` wraps carries it (`ForkJoinPool`, `ScheduledThreadPoolExecutor`,
 the virtual-thread executor, a `ThreadPoolExecutor` inside a run, and `Executors` wrappers of
-them), and on the exact `ScheduledThreadPoolExecutor`, directly or behind `Executors` wrappers, an
+them), and on a scheduler whose tasks are wrapped (the `Executor.execute` paragraph below says which), directly or behind `Executors` wrappers, an
 immediate `schedule` and every re-arm carry it to the pass they start; a hand-off that opens no
 gate of its own (a timer handing the drain to a pool, a re-trigger while the counter is above 0)
 passes the running pass's gate on. No other executor, a Netty event loop for one, is handed a
@@ -1153,7 +1153,7 @@ and an `ExecutorService.awaitTermination` or `isTerminated` (#2278) that returne
 executor reports itself terminated (#1266; the common pool never does, so its `close` orders
 nothing), the first `shutdown`, `shutdownNow` or `close` of an executor and any of these three, an `isShutdown` or `isTerminating` that returned `true`, a
 later one of the same calls, a task the executor refused by throwing because it was shut down (one that it discards says nothing), a stage of a `CompletableFuture` that failed since the executor of its `*Async` call refused it for that (#2294), the `rejectedExecution` it was refused by, or an `isCancelled` that found a periodic or delayed task
-cancelled by it (#2290; two threads that both shut it down first, at the same moment, count both, and a `ForkJoinPool` subclass's own `shutdown` orders nobody by what it did
+cancelled by it or by a `set...AfterShutdownPolicy(false)` after it (#2290, #2294; two threads that both shut it down first, at the same moment, count both, and a `ForkJoinPool` subclass's own `shutdown` orders nobody by what it did
 before its super call; what a `ThreadPoolExecutor` subclass does in its own `close` before the `super.close()`, between its own `shutdown` and `super.shutdownNow()`, and in its `terminated()` does count, for whoever finds it ended, and so does a `super.isShutdown()` or a sister of it that asks; the rest that is missed is in #2294), the first `shutdownNow` of one that another thread had shut down before and whatever says that it has ended or found such a task cancelled
 (but no `isShutdown`, which was so already), a `Phaser` `arrive`, `arriveAndDeregister` or `arriveAndAwaitAdvance` and every return
 from waiting for that phase to advance, through `arriveAndAwaitAdvance`, `awaitAdvance` or either
@@ -1234,7 +1234,7 @@ function, since it might hand it back. A `CompletableFuture` never does, so the 
 seen.
 `Executor.execute` runs its task wrapped, ordered after the call, on the JDK executors that never
 hand a task back: `ForkJoinPool`, `ScheduledThreadPoolExecutor` and the virtual-thread-per-task
-executor, matched by exact class (#741), and an `Executors.unconfigurableExecutorService` or
+executor, matched by exact class (#741), a `ScheduledThreadPoolExecutor` of a class of your own, and an `Executors.unconfigurableExecutorService` or
 `unconfigurableScheduledExecutorService` wrapper a woven call made, judged by the executor it
 forwards to (#1107), as is a wrapper an `Executors` factory builds inside the JDK, such as the one
 `newSingleThreadExecutor` returns, whose executor is read from the JDK's own field, which needs
@@ -1254,7 +1254,11 @@ A pool is wrapped for only if
 its queue is, or extends, one of the JDK's first-in-first-out queues: a `PriorityBlockingQueue` compares
 its tasks, so it is given the caller's own (#2227). A handler that refers to another class's method or
 to one a subclass can override, an override or handler outside `includes=`, and an executor outside
-the JDK are not wrapped for, and give no edge (#1238). With `fields=true`, a volatile write releases that field
+the JDK are not wrapped for, and give no edge (#1238). A scheduler queues futures of its own, so a `ScheduledThreadPoolExecutor` subclass hands a task
+to none of its methods but those by which it is given one and `decorateTask`. It is wrapped for, by `execute`, `submit`
+and every `schedule` form, unless it declares one of the first. `PoolTaskWeaver` has a `decorateTask` handed the
+caller's task, as it does a `beforeExecute`, and one outside `includes=` leaves the scheduler unwrapped. From JDK 25 on
+a `ForkJoinPool` is a scheduler too, and the exact class is wrapped for (#2294). With `fields=true`, a volatile write releases that field
 of its object, and a read of the same field acquires at the read what the write whose value it
 returned published: reading one volatile field receives nothing a write of another published, and
 a read that returned an older value receives nothing the later write published (#742). The acquire

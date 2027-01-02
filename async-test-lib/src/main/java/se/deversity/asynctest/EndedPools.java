@@ -34,6 +34,9 @@ final class EndedPools {
         /** The same for the threads that stopped it, with a {@code shutdownNow()}: only its end tells of them, not {@code isShutdown()}. */
         private final Object stopped = new Object();
 
+        /** The same for the threads that told it to cancel its tasks once it is shut down, whether that was before or after. */
+        private final Object toldToCancel = new Object();
+
         /** Whether a thread has stopped it. */
         private volatile boolean isStopped;
 
@@ -417,12 +420,19 @@ final class EndedPools {
 
     /**
      * Orders the calling thread, which found that {@code pool} has cancelled {@code task}, after the threads that made it do so.
-     * A shutdown does unless the pool was told to go on with such tasks, and then it is the stop.
+     * A shutdown does unless the pool was told to go on with such tasks, and then it is the stop. Of one that was told not to,
+     * the shutdown reads that in a volatile field or whoever says so finds the pool shut down, so both come before (#2294).
      */
     static void foundCancelled(ExecutorService pool, Object task) {
         foundShutDown(pool);
-        if (!(endedInto(pool) instanceof ScheduledThreadPoolExecutor scheduler) || !cancelsOnceShutDown(scheduler, task)) {
-            HappensBefore.acquire(endOf(pool).stopped);
+        HappensBefore.acquire(endedInto(pool) instanceof ScheduledThreadPoolExecutor scheduler && cancelsOnceShutDown(scheduler, task)
+                ? endOf(pool).toldToCancel : endOf(pool).stopped);
+    }
+
+    /** Called before a call that tells {@code pool} whether to go on with some of its tasks once it is shut down. */
+    static void telling(@Nullable ScheduledThreadPoolExecutor pool, boolean goesOn) {
+        if (pool != null && !goesOn) {
+            HappensBefore.release(endOf(pool).toldToCancel);
         }
     }
 
