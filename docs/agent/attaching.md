@@ -560,9 +560,10 @@ call to a hook that records and then performs the original operation, so behavio
 against `EnumMap` carries a descriptor the `Map.put` row does not match. `get`, `put` and `remove` of
 `com.sun.net.httpserver.Headers` have theirs for the same reason (#2298), and so have its own `add`, `set` and `getFirst` (#2309).
 A copy counts as a read of its source (#2374): a constructor of `java.util` that takes the source alone,
-`new ArrayList<>(shared)`, a `copyOf`, and the source of an `addAll` or `putAll`. So a snapshot of a shared list
-taken under no lock is reported with the writes it races with. A copy through a constructor reference, `ArrayList::new`,
-or through Kotlin's `toList()` is not seen.
+`new ArrayList<>(shared)`, a `copyOf`, and the source of an `addAll` or `putAll`. So are Kotlin's `toList`,
+`toMutableList`, `toSet`, `toMutableSet`, `toHashSet`, `sorted`, `reversed`, `distinct`, `toMap`, `toMutableMap` and
+`toSortedMap` (#2375). So a snapshot of a shared list taken under no lock is reported with the writes it races with. A
+copy through a method reference, `ArrayList::new` or `List::copyOf`, is not seen (#2376).
 
 The same option rewrites the blocking I/O calls `BLOCKING_IO_UNDER_LOCK` judges (#2185): `Files`
 reads and writes, host-name lookups, `HttpClient.send`, `Socket.connect`, `FileChannel` I/O, JDBC

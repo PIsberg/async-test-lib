@@ -32,6 +32,7 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 - **With `collections=true`, a copy of a shared collection is a read of it** (#2374). One thread adds to a list under a
   lock, another takes `new ArrayList<>(list)` under none: that race was silent, and so were `List.copyOf(list)`,
   `new HashMap<>(map)`, and the source of an `addAll` or `putAll`.
+- **So is a copy made with Kotlin's `toList()`, `toSet()`, `toMap()` and their kin** (#2375).
 
 ### Changed
 

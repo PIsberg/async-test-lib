@@ -56,6 +56,13 @@ package sits outside `se.deversity.asynctest` deliberately: the weaver refuses t
 the library's own root, so a wait bean under `se.deversity.asynctest.fixture` is never woven at all
 and both tests would measure nothing. The firing half is what caught that.
 
+## Kotlin only: a copy made in the standard library
+
+`KotlinCollectionCopyIsReportedTest` takes a snapshot of a shared list with `toList()`, and of a map with `toMap()`,
+without the lock their writers hold, and requires a `SharedCollection` finding for both and none for the same snapshot
+under the lock ([#2375]). The agent knows those calls by the class and the name kotlinc compiles them to, so this is
+what notices when a Kotlin release moves them.
+
 ## `kotlin-modulepath`: the same coroutines in a named module
 
 The other modules run on the class path, where kotlin stdlib is part of the unnamed module. This one
@@ -126,6 +133,7 @@ plugin removed from the Gradle build the test goes red at initialization.
 [#1068]: https://github.com/PIsberg/async-test-lib/issues/1068
 [#1468]: https://github.com/PIsberg/async-test-lib/issues/1468
 [#1572]: https://github.com/PIsberg/async-test-lib/issues/1572
+[#2375]: https://github.com/PIsberg/async-test-lib/issues/2375
 
 ## Run it
 

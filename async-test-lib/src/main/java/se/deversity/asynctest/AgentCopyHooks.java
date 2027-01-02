@@ -12,7 +12,7 @@ import se.deversity.asynctest.telemetry.ControlledSchedule;
 
 /**
  * What the agent calls around a copy made by a constructor of {@code java.util}, {@code new ArrayList<>(source)}, or by
- * a {@code copyOf} (#2374). The copy reads every element of its source in code that is not woven, so without this a
+ * a {@code copyOf} (#2374), or by one of Kotlin's, {@code source.toList()} (#2375). The copy reads every element of its source in code that is not woven, so without this a
  * snapshot of a shared list taken under no lock races with its writer unseen, and an object used out of a snapshot is
  * not ordered after the thread that put it into the source.
  *
@@ -32,7 +32,9 @@ public final class AgentCopyHooks {
      */
     public static void copying(@Nullable Object source) {
         ControlledSchedule.point();
-        AgentCollectionHooks.record(source, "copy", false);
+        if (source instanceof Collection || source instanceof Map) { // Kotlin copies any Iterable
+            AgentCollectionHooks.record(source, "copy", false);
+        }
     }
 
     /**

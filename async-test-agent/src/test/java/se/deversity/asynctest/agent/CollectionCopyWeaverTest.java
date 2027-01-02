@@ -23,8 +23,10 @@ import java.util.TreeSet;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Every shape a collection is copied in still verifies once woven, and each copy is handed to the hooks once, with its
@@ -179,6 +181,24 @@ class CollectionCopyWeaverTest {
         List<String> source = List.of("one");
         assertSame(source, loaded.getMethod("copy", Collection.class).invoke(null, source));
         assertEquals(List.of("copying", source), HEARD, "nothing holds the copy, so there is nothing to hand over");
+    }
+
+    @Test
+    @DisplayName("Kotlin's copies are matched by name, owner and what they take (#2375)")
+    void kotlinsCopiesAreMatchedByName() {
+        String lists = "kotlin/collections/CollectionsKt";
+        assertTrue(copies(lists, "toList", "(Ljava/lang/Iterable;)Ljava/util/List;"));
+        assertTrue(copies(lists, "toMutableList", "(Ljava/util/Collection;)Ljava/util/List;"));
+        assertTrue(copies("kotlin/collections/MapsKt", "toMap", "(Ljava/util/Map;)Ljava/util/Map;"));
+        assertFalse(copies(lists, "toMutableList", "([Ljava/lang/Object;)Ljava/util/List;"), "an array");
+        assertFalse(copies(lists, "toList", "(Ljava/lang/Iterable;I)Ljava/util/List;"), "two arguments");
+        assertFalse(copies(lists, "first", "(Ljava/lang/Iterable;)Ljava/lang/Object;"), "no copy");
+        assertFalse(copies("com/example/CollectionsKt", "toList", "(Ljava/lang/Iterable;)Ljava/util/List;"));
+        assertFalse(CollectionCopyWeaver.copies(Opcodes.INVOKEVIRTUAL, lists, "toList", "(Ljava/lang/Iterable;)Ljava/util/List;"));
+    }
+
+    private static boolean copies(String owner, String name, String descriptor) {
+        return CollectionCopyWeaver.copies(Opcodes.INVOKESTATIC, owner, name, descriptor);
     }
 
     @Test

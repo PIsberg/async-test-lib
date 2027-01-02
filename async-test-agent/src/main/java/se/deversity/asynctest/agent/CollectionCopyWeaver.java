@@ -2,6 +2,7 @@ package se.deversity.asynctest.agent;
 
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.Map;
 import java.util.Set;
 
 import net.bytebuddy.asm.AsmVisitorWrapper;
@@ -21,12 +22,13 @@ import net.bytebuddy.pool.TypePool;
 
 /**
  * Tells the library each time woven code copies a collection or a map: with a constructor of {@code java.util} that
- * takes the source alone, {@code new ArrayList<>(source)}, or with a {@code copyOf} (#2374). Both read the source in
- * code no weaver sees.
+ * takes the source alone, {@code new ArrayList<>(source)}, with a {@code copyOf} (#2374), or with one of Kotlin's own
+ * such as {@code source.toList()}, matched by name since Kotlin may not be on the agent's class path (#2375). Each reads
+ * the source in code no weaver sees.
  *
  * <p>Before the call it inserts {@code DUP} and an {@code INVOKESTATIC} of {@code copying(Object)V}. A second copy of
  * the source goes under what the call takes, {@code DUP_X2} for a constructor, whose two references to the new object
- * lie there, and {@code DUP} for a {@code copyOf}. After the call, {@code DUP2}, an {@code INVOKESTATIC} of
+ * lie there, and {@code DUP} for a static call. After the call, {@code DUP2}, an {@code INVOKESTATIC} of
  * {@code copied(Object, Object)V}, {@code SWAP} and {@code POP} leave the new collection alone on the stack again. No
  * branch and no local variable is added, so frames stay valid and only {@code maxStack} grows.
  *
@@ -44,6 +46,15 @@ final class CollectionCopyWeaver implements AsmVisitorWrapper {
     private static final Set<String> SOURCES = Set.of(
             "(Ljava/util/Collection;)", "(Ljava/util/Map;)", "(Ljava/util/SortedSet;)", "(Ljava/util/SortedMap;)",
             "(Ljava/util/PriorityQueue;)", "(Ljava/util/EnumMap;)", "(Ljava/util/EnumSet;)");
+
+    /** Kotlin's copies, which are static and take what they are called on as their one argument: by owner, the names. */
+    private static final Map<String, Set<String>> KOTLIN = Map.of(
+            "kotlin/collections/CollectionsKt", Set.of("toList", "toMutableList", "toSet", "toMutableSet", "toHashSet",
+                    "sorted", "reversed", "distinct"),
+            "kotlin/collections/MapsKt", Set.of("toMap", "toMutableMap", "toSortedMap"));
+
+    private static final Set<String> KOTLIN_SOURCES = Set.of(
+            "(Ljava/lang/Iterable;)", "(Ljava/util/Collection;)", "(Ljava/util/Map;)");
 
     private final String hookOwner;
 
@@ -180,7 +191,7 @@ final class CollectionCopyWeaver implements AsmVisitorWrapper {
             boolean constructor = opcode == Opcodes.INVOKESPECIAL && "<init>".equals(name);
             // Nothing open: a super(...) or this(...).
             String opened = constructor && !open.isEmpty() ? open.pop() : "";
-            if (!copies(constructor, opcode, owner, name, descriptor)) {
+            if (!copies(opcode, owner, name, descriptor)) {
                 super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
                 return;
             }
@@ -200,9 +211,12 @@ final class CollectionCopyWeaver implements AsmVisitorWrapper {
     }
 
     /** {@return whether the call copies its one argument, a collection or a map, into a new one of {@code java.util}} */
-    private static boolean copies(boolean constructor, int opcode, String owner, String name, String descriptor) {
-        return owner.startsWith(JAVA_UTIL)
-                && (constructor || (opcode == Opcodes.INVOKESTATIC && "copyOf".equals(name)))
-                && SOURCES.contains(descriptor.substring(0, descriptor.indexOf(')') + 1));
+    static boolean copies(int opcode, String owner, String name, String descriptor) {
+        String source = descriptor.substring(0, descriptor.indexOf(')') + 1);
+        if (opcode == Opcodes.INVOKESTATIC && !"copyOf".equals(name)) {
+            return KOTLIN.getOrDefault(owner, Set.of()).contains(name) && KOTLIN_SOURCES.contains(source);
+        }
+        return (opcode == Opcodes.INVOKESTATIC || (opcode == Opcodes.INVOKESPECIAL && "<init>".equals(name)))
+                && owner.startsWith(JAVA_UTIL) && SOURCES.contains(source);
     }
 }
