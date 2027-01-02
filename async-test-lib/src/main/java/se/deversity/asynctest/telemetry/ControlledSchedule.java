@@ -3,6 +3,7 @@ package se.deversity.asynctest.telemetry;
 import org.jspecify.annotations.Nullable;
 import se.deversity.asynctest.AsyncTestContext;
 import se.deversity.asynctest.diagnostics.IdentityMap;
+import se.deversity.asynctest.diagnostics.SiteCapture;
 import se.deversity.vibetags.annotations.AICore;
 
 import java.lang.management.LockInfo;
@@ -1310,7 +1311,7 @@ public final class ControlledSchedule {
      */
     private void endMonitorWait(Worker worker, Object held) {
         int slot = worker.slot;
-        boolean sameEntry = sameEntry(blockedFrames[slot], Thread.currentThread().getStackTrace());
+        boolean sameEntry = sameEntry(blockedFrames[slot], SiteCapture.stackOf(Thread.currentThread()));
         monitorWait[slot] = null;
         blockedFrames[slot] = null;
         int[] owner = owners.get(held);
@@ -1372,7 +1373,7 @@ public final class ControlledSchedule {
     }
 
     private static boolean isHookFrame(String className) {
-        return "java.lang.Thread".equals(className)
+        return "java.lang.Thread".equals(className) || SiteCapture.class.getName().equals(className)
                 || className.startsWith(ControlledSchedule.class.getName())
                 || "se.deversity.asynctest.telemetry.TelemetryRegistry".equals(className);
     }
@@ -1842,7 +1843,7 @@ public final class ControlledSchedule {
         if (monitor == null) {
             return false;
         }
-        StackTraceElement[] frames = current.thread.getStackTrace();
+        StackTraceElement[] frames = SiteCapture.stackOf(current.thread);
         if (frames.length == 0) {
             return false;
         }
@@ -1934,7 +1935,7 @@ public final class ControlledSchedule {
      * of them in the stack, and so is not taken for theirs.
      */
     boolean goesOnByItself(Thread thread) {
-        StackTraceElement[] frames = thread.getStackTrace();
+        StackTraceElement[] frames = SiteCapture.stackOf(thread);
         if (!isWaiting(thread.getState()) || lock.hasQueuedThread(thread)) { // in this order, as in watch()
             return true;
         }

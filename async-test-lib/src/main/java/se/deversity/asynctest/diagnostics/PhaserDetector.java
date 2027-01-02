@@ -282,7 +282,7 @@ public class PhaserDetector {
         }
         // Read at analysis only, and only for a wait whose phase is still current, so the stack
         // walk is paid for the rare stuck candidate, never on the recording path.
-        for (StackTraceElement frame : thread.getStackTrace()) {
+        for (StackTraceElement frame : SiteCapture.stackOf(thread)) {
             if (Phaser.class.getName().equals(frame.getClassName())) {
                 return true;
             }

@@ -221,7 +221,7 @@ public final class LockSupportMisuseDetector {
     public Report analyze() {
         Map<Found, Seen> all = new HashMap<>(found);
         parked.forEach((thread, call) -> {
-            StackTraceElement[] trace = thread.getStackTrace(); // empty once it ended
+            StackTraceElement[] trace = SiteCapture.stackOf(thread); // empty once it ended
             for (StackTraceElement frame : trace) {
                 if (BlockingCleanerActionDetector.isUsers(frame.getClassName())) {
                     SiteCapture.Site site = SiteCapture.Site.of(frame);

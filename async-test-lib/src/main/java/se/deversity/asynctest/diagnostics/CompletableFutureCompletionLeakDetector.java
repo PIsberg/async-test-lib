@@ -82,7 +82,7 @@ public class CompletableFutureCompletionLeakDetector {
         volatile String name;
         final long createdTimeNanos = System.nanoTime();
         final long creatorThreadId = Thread.currentThread().threadId();
-        final StackTraceElement[] creationStackTrace = Thread.currentThread().getStackTrace();
+        final StackTraceElement[] creationStackTrace = SiteCapture.stackOf(Thread.currentThread());
         /** Set when the test reports the completion; the future itself is asked as well. */
         volatile boolean completed;
 

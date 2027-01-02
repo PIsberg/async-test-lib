@@ -47,6 +47,15 @@ final class ThreadPools {
                 && pool.getQueue().getClass().getName().startsWith("java.util.concurrent.");
     }
 
+    /** {@return whether {@code pool} leaves the getter {@code asked} to the JDK, so asking runs no code of the program's} */
+    static boolean answersAsTheJdk(ThreadPoolExecutor pool, String asked) {
+        try {
+            return pool.getClass().getMethod(asked).getDeclaringClass() == ThreadPoolExecutor.class;
+        } catch (NoSuchMethodException e) {
+            return false;
+        }
+    }
+
     /** {@return whether {@code queue} never refuses a task in practice}, so its pool never sees itself full */
     static boolean isUnbounded(BlockingQueue<Runnable> queue) {
         return (long) queue.remainingCapacity() + queue.size() > Integer.MAX_VALUE / 2;

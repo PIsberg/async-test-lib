@@ -29,6 +29,7 @@ import se.deversity.asynctest.diagnostics.IssueSeverity;
 import se.deversity.asynctest.diagnostics.JfrPinningStream;
 import se.deversity.asynctest.diagnostics.MemoryModelValidator;
 import se.deversity.asynctest.diagnostics.Phase1DetectorSet;
+import se.deversity.asynctest.diagnostics.SiteCapture;
 import se.deversity.asynctest.diagnostics.ThreadLeakDetector;
 import se.deversity.asynctest.diagnostics.UnstructuredCoroutineLeakDetector;
 import se.deversity.asynctest.diagnostics.VirtualThreadPinningDetector;
@@ -2333,16 +2334,14 @@ public class ConcurrencyRunner {
      *
      * <p>The workers come from the run's own list, not from {@link Thread#getAllStackTraces()}:
      * that leaves out virtual threads, so a stuck worker on the default virtual executor showed
-     * no stack anywhere, while {@link Thread#getStackTrace()} on the thread itself works for both
-     * kinds (#1840). The list also keeps out the workers of another run going on at the same time.
+     * no stack anywhere (#1840), and has the workers of another run going on at the same time.
      */
     private static void logSurvivingWorkerStacks(Set<Thread> liveWorkers) {
         for (Thread thread : liveWorkers) {
-            if (!thread.isAlive()) {
-                continue;
+            if (thread.isAlive()) {
+                log.warn("runner.quiesce.stuck-worker thread={} state={}{}",
+                    thread.getName(), thread.getState(), stuckFrames(SiteCapture.stackOf(thread)));
             }
-            log.warn("runner.quiesce.stuck-worker thread={} state={}{}",
-                thread.getName(), thread.getState(), stuckFrames(thread.getStackTrace()));
         }
     }
 

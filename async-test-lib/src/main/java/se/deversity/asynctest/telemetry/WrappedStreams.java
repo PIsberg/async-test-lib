@@ -7,6 +7,7 @@ import org.jspecify.annotations.Nullable;
 
 import se.deversity.asynctest.diagnostics.HappensBefore;
 import se.deversity.asynctest.diagnostics.HeldLocks;
+import se.deversity.asynctest.diagnostics.SiteCapture;
 import se.deversity.asynctest.diagnostics.WeakInstances;
 
 /**
@@ -252,7 +253,7 @@ final class WrappedStreams {
             }
             int entered = 0;
             boolean inStream = false;
-            for (StackTraceElement frame : other.thread.getStackTrace()) {
+            for (StackTraceElement frame : SiteCapture.stackOf(other.thread)) {
                 if (isOfStream(frame.getClassName())) {
                     inStream = true;
                 } else if (!"java.base".equals(frame.getModuleName())) {

@@ -51,6 +51,12 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   what the JDK's pool uses now, and its tasks are followed like any other's. A pool class with a getter of its
   own is left out of `DISCARDED_TASK_FUTURE` and `UNREACHABLE_MAX_POOL_SIZE`, whose judgement rests on the
   answers, and a refusal's `getStackTrace()` is asked only when it is the JDK's.
+- **A `Thread` or a pool with getters of its own no longer makes a detector throw** (#2367). Where a detector or the
+  schedule reads a thread's stack, it asked the thread, and a `Thread` subclass whose `getStackTrace()` throws made the
+  call fail in the body of a correct test. The stack is read from the JVM for such a class now. `VirtualThreadPoolingDetector`
+  leaves a pool alone whose `getThreadFactory()` or `getMaximumPoolSize()` is its own, `ThreadPoolDeadlockDetector`
+  takes a pool that will not say its size for one of unknown size, and one executor whose `isShutdown()` throws no longer
+  costs the others their `ExecutorShutdownDetector` report.
 - **With `collections=true`, a `FutureTask` run through `new FutureTask<>(task, value)` ordered nobody who read it**
   (#2299), since the JDK runs it where nothing is woven, so correct code was reported. It orders its reader now, as one
   run through `Executors.callable(task)` does.

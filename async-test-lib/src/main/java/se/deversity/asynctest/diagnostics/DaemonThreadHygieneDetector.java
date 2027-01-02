@@ -164,7 +164,7 @@ public final class DaemonThreadHygieneDetector {
         long id = thread.threadId();
         if (tracked.containsKey(id)) return; // first-registration wins, like SharedMessageDigestDetector
         String effectiveLabel = (label != null) ? label : thread.getName();
-        StackTraceElement site = SiteCapture.firstUserFrame(Thread.currentThread().getStackTrace());
+        StackTraceElement site = SiteCapture.firstUserFrame(SiteCapture.stackOf(Thread.currentThread()));
         tracked.putIfAbsent(id,
                 new ThreadState(id, effectiveLabel, thread.getName(), observedAtStart, site));
     }

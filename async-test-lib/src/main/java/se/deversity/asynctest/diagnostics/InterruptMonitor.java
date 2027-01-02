@@ -279,7 +279,7 @@ public class InterruptMonitor {
     }
 
     private String inferCallSite() {
-        StackTraceElement site = SiteCapture.firstUserFrame(Thread.currentThread().getStackTrace());
+        StackTraceElement site = SiteCapture.firstUserFrame(SiteCapture.stackOf(Thread.currentThread()));
         return site != null ? site.toString() : "unknown";
     }
     /**

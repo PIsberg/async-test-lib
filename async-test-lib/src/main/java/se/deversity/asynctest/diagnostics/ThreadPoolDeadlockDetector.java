@@ -88,7 +88,7 @@ public class ThreadPoolDeadlockDetector extends AbstractInstanceDetector<ThreadP
         NestedSubmissionEvent(String poolName, int activeTasks) {
             this.poolName = poolName;
             this.activeTasksAtTime = activeTasks;
-            this.stackTrace = Thread.currentThread().getStackTrace();
+            this.stackTrace = SiteCapture.stackOf(Thread.currentThread());
         }
     }
 
@@ -235,7 +235,11 @@ public class ThreadPoolDeadlockDetector extends AbstractInstanceDetector<ThreadP
      */
     private int estimatePoolSize(ExecutorService pool) {
         if (pool instanceof java.util.concurrent.ThreadPoolExecutor tpe) {
-            return tpe.getCorePoolSize();
+            try {
+                return tpe.getCorePoolSize(); // one of the program's own is taken at its word, and may throw (#2367)
+            } catch (RuntimeException e) { // NOPMD - a pool that will not say is one of unknown size
+                return 1;
+            }
         }
         if (pool instanceof java.util.concurrent.ForkJoinPool fjp) {
             return fjp.getParallelism();

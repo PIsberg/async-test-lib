@@ -170,7 +170,7 @@ public class ConstructorSafetyValidator {
             if (constructing == null || !constructing.isAlive()) {
                 return false;
             }
-            for (StackTraceElement frame : constructing.getStackTrace()) {
+            for (StackTraceElement frame : SiteCapture.stackOf(constructing)) {
                 if ("<init>".equals(frame.getMethodName())
                         && constructorOwners.contains(frame.getClassName())) {
                     return true;

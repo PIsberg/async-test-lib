@@ -6,6 +6,8 @@ import se.deversity.vibetags.annotations.AIPerformance;
 import se.deversity.vibetags.annotations.AIPublicAPI;
 
 import java.lang.StackWalker.StackFrame;
+import java.lang.management.ManagementFactory;
+import java.lang.management.ThreadInfo;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
@@ -111,6 +113,7 @@ public final class SiteCapture {
             "se.deversity.asynctest.diagnostics.AccessSites",
             "se.deversity.asynctest.diagnostics.HeldLocks",
             "se.deversity.asynctest.diagnostics.LostStopFlags",
+            "se.deversity.asynctest.diagnostics.SiteCapture",
             "se.deversity.asynctest.diagnostics.StaleWriteBack",
             "se.deversity.asynctest.diagnostics.SnapshotThenClear",
             "se.deversity.asynctest.telemetry.ControlledSchedule", "se.deversity.asynctest.telemetry.Turns",
@@ -134,6 +137,44 @@ public final class SiteCapture {
 
     private static boolean isUserFrame(StackFrame f) {
         return !isFrameworkClass(f.getClassName());
+    }
+
+    /** Whether a class of thread or exception leaves {@code getStackTrace()} to the JDK. */
+    private static final ClassValue<Boolean> TRACED_BY_THE_JDK = new ClassValue<>() {
+        @Override
+        protected Boolean computeValue(Class<?> type) {
+            try {
+                return type.getMethod("getStackTrace").getDeclaringClass().getClassLoader() == null;
+            } catch (NoSuchMethodException e) {
+                return false;
+            }
+        }
+    };
+
+    /** {@return whether {@code type} leaves {@code getStackTrace()} to the JDK} One of the program's own may throw (#2295). */
+    static boolean isTracedByTheJdk(Class<?> type) {
+        return TRACED_BY_THE_JDK.get(type);
+    }
+
+    /**
+     * {@return where {@code thread} is, as {@link Thread#getStackTrace()} says, or no frame once it ended}
+     *
+     * <p>Ask this, not the thread: one of the program's own class may have a {@code getStackTrace()} of its own, and one
+     * that throws made a hook throw into a correct body (#2367). Such a thread's stack is read from the JVM.
+     *
+     * @param thread the thread to ask for, which may be the calling one
+     * @since 1.18.0
+     */
+    @SuppressWarnings("ReferenceEquality") // this very thread
+    public static StackTraceElement[] stackOf(Thread thread) {
+        if (isTracedByTheJdk(thread.getClass())) {
+            return thread.getStackTrace();
+        }
+        if (thread == Thread.currentThread()) { // NOPMD CompareObjectsWithEquals - identity
+            return new Throwable().getStackTrace();
+        }
+        ThreadInfo info = ManagementFactory.getThreadMXBean().getThreadInfo(thread.threadId(), Integer.MAX_VALUE);
+        return info == null ? new StackTraceElement[0] : info.getStackTrace();
     }
 
     /**

@@ -105,7 +105,7 @@ public class SleepInLockDetector {
                 threadInfo.lockName,
                 currentThread.getName(),
                 sleepDurationMs,
-                currentThread.getStackTrace(),
+                SiteCapture.stackOf(currentThread),
                 threadInfo.lockType
             ));
         }
@@ -199,7 +199,7 @@ public class SleepInLockDetector {
                 unnamedLabels.of(lock, lock.getClass().getName()),
                 currentThread.getName(),
                 sleepDurationMs,
-                currentThread.getStackTrace(),
+                SiteCapture.stackOf(currentThread),
                 lockType));
     }
 
