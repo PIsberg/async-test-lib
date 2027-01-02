@@ -403,6 +403,15 @@ one sweep exercised eleven new detectors and the whole agent lockset overhaul at
 
 </details>
 
+**What to write next.** The detectors are one part of it: in 81 of the 94 defects above that have a pinned test, an
+assertion or a ready-made check caught the bug while `@AsyncTest` supplied the threads.
+
+| To find out | Write | How |
+|---|---|---|
+| Whether an operation keeps its promise: one winner, nothing run twice, no update lost | An assertion, or a check over what all workers did: `RunOutcomes`, `OperationHistory` with a `SequentialSpec` | [Count what the workers did](#make-the-workers-meet-mid-body-and-count-what-they-did), [ready-made specs](docs/ASYNC_ASSERT.md#ready-made-specs-1151) |
+| Which interleaving breaks it, and to run that one again | `@AsyncTest(controlledSchedule = true)`: a failure prints the annotation that replays it | [Reproduce a flaky failure](#reproduce-a-flaky-failure) |
+| Whether a change brings in a defect, in a build that fails on certain findings only | `@AsyncTest(preset = Preset.CI_GATE, failOn = FailOn.HIGH)`. It leaves out the two race detectors, `counter++` above included, since they can be wrong about locking they cannot see | [Presets](docs/usage/configuration-options.md#presets), [adopting a gate](docs/CI_INTEGRATION.md#recommended-starting-point) |
+
 **Using a coding agent?** [`skills/async-test-lib`](skills/async-test-lib/SKILL.md) is an
 [Agent Skill](https://agentskills.io) that tells it how to set the library up, write a test and read the
 result. Copy that directory into your project's `.claude/skills/`, or wherever your agent looks for skills.

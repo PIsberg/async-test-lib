@@ -31,6 +31,8 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Changed
 
+- **The README's quick start says what to write after the first test** (#2338): a check over what the workers did, a
+  schedule a seed repeats, or a build gate, each with a link to its example.
 - **The README's Maven quick start attaches the agent with `async-test-maven-plugin`** (#1100), one plugin in
   place of two and composing with JaCoCo by itself. The wiring by hand moved to `docs/agent/attaching.md`. Gradle's
   quick start keeps it until the Gradle plugin is on the Plugin Portal (#1114).
