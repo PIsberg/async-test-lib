@@ -20,7 +20,11 @@ class RecordedArrayElementsTest {
     private final List<String> recorded = new CopyOnWriteArrayList<>();
 
     private void record(Runnable accesses) {
-        TelemetryRegistry.start((threadId, name, isWrite) -> recorded.add((isWrite ? "write " : "read ") + name));
+        // Before its first start in a JVM the registry keeps what is published, for whoever listens first. That may be
+        // what the hook tests before this class published, which is not this test's.
+        TelemetryRegistry.start();
+        TelemetryRegistry.flush();
+        TelemetryRegistry.setCallback((threadId, name, isWrite) -> recorded.add((isWrite ? "write " : "read ") + name));
         accesses.run();
         TelemetryRegistry.flush();
     }
