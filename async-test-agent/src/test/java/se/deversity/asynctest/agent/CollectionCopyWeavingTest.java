@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.ToIntFunction;
 
@@ -96,7 +97,7 @@ class CollectionCopyWeavingTest {
         copies.put("addAll(list)", CollectionCopyBean::addTheListToAnother);
         copies.put("new HashMap(map)", CollectionCopyBean::copyTheMap);
         copies.put("putAll(map)", CollectionCopyBean::putTheMapIntoAnother);
-        assertEquals(new ArrayList<>(copies.keySet()), sharedOf(copies));
+        assertEquals(new ArrayList<>(copies.keySet()), reportedBy(SHARED, CollectionCopyBean::store, copies));
     }
 
     @Test
@@ -105,7 +106,35 @@ class CollectionCopyWeavingTest {
         Map<String, ToIntFunction<CollectionCopyBean>> copies = new LinkedHashMap<>();
         copies.put("new ArrayList(list)", CollectionCopyBean::copyTheListUnderTheLock);
         copies.put("Map.copyOf(map)", CollectionCopyBean::copyTheMapUnderTheLock);
-        assertEquals(List.of(), sharedOf(copies));
+        assertEquals(List.of(), reportedBy(SHARED, CollectionCopyBean::store, copies));
+    }
+
+    @Test
+    @DisplayName("a copy that walks a synchronized wrapper without its lock is an unguarded iteration (#2378)")
+    void aCopyThatWalksAWrapperIsAnIteration() throws InterruptedException {
+        Map<String, ToIntFunction<CollectionCopyBean>> copies = new LinkedHashMap<>();
+        copies.put("new HashMap(syncMap)", CollectionCopyBean::mapOfTheWrapper);
+        copies.put("putAll(syncMap)", CollectionCopyBean::putAllOfTheWrapper);
+        copies.put("new ConcurrentHashMap(hashtable)", CollectionCopyBean::mapOfTheTable);
+        copies.put("new HashSet(syncList)", CollectionCopyBean::setOfTheWrapper);
+        copies.put("Set.copyOf(syncList)", CollectionCopyBean::immutableSetOfTheWrapper);
+        copies.put("addAll(syncList)", CollectionCopyBean::addAllOfTheWrapper);
+        assertEquals(new ArrayList<>(copies.keySet()), reportedBy(ITERATION, CollectionCopyBean::storeInTheWrappers, copies));
+    }
+
+    @Test
+    @DisplayName("one that the wrapper makes under its lock, or the code does, is not")
+    void aCopyTheWrapperLocksIsNot() throws InterruptedException {
+        Map<String, ToIntFunction<CollectionCopyBean>> copies = new LinkedHashMap<>();
+        copies.put("new ArrayList(syncList)", CollectionCopyBean::listOfTheWrapper);
+        copies.put("List.copyOf(syncList)", CollectionCopyBean::immutableListOfTheWrapper);
+        copies.put("new ArrayDeque(syncList)", CollectionCopyBean::dequeOfTheWrapper);
+        copies.put("new ArrayList(syncMap.values())", CollectionCopyBean::listOfItsValues);
+        copies.put("Map.copyOf(syncMap)", CollectionCopyBean::immutableMapOfTheWrapper);
+        copies.put("new HashMap(syncMap) under its lock", CollectionCopyBean::mapOfTheWrapperUnderItsLock);
+        copies.put("new HashSet(syncList) under its lock", CollectionCopyBean::setOfTheWrapperUnderItsLock);
+        copies.put("new HashMap(hashtable) under its lock", CollectionCopyBean::mapOfTheTableUnderItsLock);
+        assertEquals(List.of(), reportedBy(ITERATION, CollectionCopyBean::storeInTheWrappers, copies));
     }
 
     /** {@return the names of {@code copies} after which the item's {@code uses} is reported} */
@@ -129,20 +158,25 @@ class CollectionCopyWeavingTest {
         return reported;
     }
 
-    /** {@return the names of {@code copies} that are reported as racing with a write under the bean's monitor} */
-    private static List<String> sharedOf(Map<String, ToIntFunction<CollectionCopyBean>> copies)
-            throws InterruptedException {
+    private static final BooleanSupplier SHARED = () -> AsyncTestContext.sharedCollectionDetector().analyze().hasIssues();
+    private static final BooleanSupplier ITERATION =
+            () -> AsyncTestContext.synchronizedCollectionIterationDetector().analyze().hasIssues();
+
+    /** {@return the names of {@code copies} that {@code finding} reports, made after {@code writer} ran on another thread} */
+    private static List<String> reportedBy(BooleanSupplier finding, Consumer<CollectionCopyBean> writer,
+            Map<String, ToIntFunction<CollectionCopyBean>> copies) throws InterruptedException {
         List<String> reported = new ArrayList<>();
         for (Map.Entry<String, ToIntFunction<CollectionCopyBean>> copy : copies.entrySet()) {
             CollectionCopyBean bean = new CollectionCopyBean();
             AsyncTestContext context =
-                    new AsyncTestContext(AsyncTestConfig.builder().detectSharedCollections(true).build());
+                    new AsyncTestContext(AsyncTestConfig.builder().detectSharedCollections(true)
+                            .detectSynchronizedCollectionIteration(true).build());
             int[] sizes = new int[1];
-            inTurn(ConcurrentHashMap.newKeySet(), () -> in(context, bean::store),
+            inTurn(ConcurrentHashMap.newKeySet(), () -> in(context, () -> writer.accept(bean)),
                     () -> in(context, () -> sizes[0] = copy.getValue().applyAsInt(bean)));
             assertEquals(1, sizes[0], copy.getKey() + ": the copy has the writer's item, or nothing was measured");
             in(context, () -> {
-                if (AsyncTestContext.sharedCollectionDetector().analyze().hasIssues()) {
+                if (finding.getAsBoolean()) {
                     reported.add(copy.getKey());
                 }
             });

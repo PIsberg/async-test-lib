@@ -6,6 +6,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Hashtable;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
@@ -38,6 +39,88 @@ public class CollectionCopyBean {
 
     private final List<Item> list = new ArrayList<>();
     private final Map<String, Item> map = new HashMap<>();
+
+    private final List<Item> syncList = Collections.synchronizedList(new ArrayList<>());
+    private final Map<String, Item> syncMap = Collections.synchronizedMap(new HashMap<>());
+    private final Map<String, Item> table = new Hashtable<>();
+
+    /** Puts a new item into the collections that lock each call by themselves. */
+    public void storeInTheWrappers() {
+        Item item = new Item();
+        syncList.add(item);
+        syncMap.put("only", item);
+        table.put("only", item);
+    }
+
+    // Each of these walks the wrapper's iterator, which takes no lock (#2378).
+
+    public int mapOfTheWrapper() {
+        return new HashMap<>(syncMap).size();
+    }
+
+    public int putAllOfTheWrapper() {
+        Map<String, Item> copy = new TreeMap<>();
+        copy.putAll(syncMap);
+        return copy.size();
+    }
+
+    public int mapOfTheTable() {
+        return new ConcurrentHashMap<>(table).size();
+    }
+
+    public int setOfTheWrapper() {
+        return new HashSet<>(syncList).size();
+    }
+
+    public int immutableSetOfTheWrapper() {
+        return Set.copyOf(syncList).size();
+    }
+
+    public int addAllOfTheWrapper() {
+        Set<Item> copy = new HashSet<>();
+        copy.addAll(syncList);
+        return copy.size();
+    }
+
+    // None of these does: toArray and forEach are made under the wrapper's lock, or the code holds it.
+
+    public int listOfTheWrapper() {
+        return new ArrayList<>(syncList).size();
+    }
+
+    public int immutableListOfTheWrapper() {
+        return List.copyOf(syncList).size();
+    }
+
+    public int dequeOfTheWrapper() {
+        return new ArrayDeque<>(syncList).size();
+    }
+
+    public int listOfItsValues() {
+        return new ArrayList<>(syncMap.values()).size();
+    }
+
+    public int immutableMapOfTheWrapper() {
+        return Map.copyOf(syncMap).size();
+    }
+
+    public int mapOfTheWrapperUnderItsLock() {
+        synchronized (syncMap) {
+            return new HashMap<>(syncMap).size();
+        }
+    }
+
+    public int setOfTheWrapperUnderItsLock() {
+        synchronized (syncList) {
+            return new HashSet<>(syncList).size();
+        }
+    }
+
+    public int mapOfTheTableUnderItsLock() {
+        synchronized (table) {
+            return new HashMap<>(table).size();
+        }
+    }
 
     /** Uses a new item, then puts it into every concurrent container. */
     public void publish() {

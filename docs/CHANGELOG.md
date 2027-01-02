@@ -33,6 +33,10 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   lock, another takes `new ArrayList<>(list)` under none: that race was silent, and so were `List.copyOf(list)`,
   `new HashMap<>(map)`, and the source of an `addAll` or `putAll`.
 - **So is a copy made with Kotlin's `toList()`, `toSet()`, `toMap()` and their kin** (#2375).
+- **`SYNCHRONIZED_COLLECTION_ITERATION` reports a copy that walks a synchronized wrapper without its lock** (#2378).
+  `new HashMap<>(syncMap)`, `new HashSet<>(syncList)` and `Set.copyOf(syncList)` go through the wrapper's iterator,
+  which it does not lock: beside a writer at least 9 in 10 of them threw `ConcurrentModificationException`.
+  `new ArrayList<>(syncList)` and `List.copyOf(syncList)` call `toArray`, which it does, and stay silent.
 
 ### Changed
 

@@ -786,7 +786,9 @@ its monitor, so an unregistered `BLOCKED` one could be blocked on any monitor; a
 waiter of no run has no run to report to; and none of these was met on a real subject.
 
 `SynchronizedCollectionIterationDetector` hears the woven `iterator()`, the call a for-each loop
-compiles to, and `stream()`. A `Collections.synchronized*` wrapper takes its monitor inside each
+compiles to, `stream()`, and a copy that walks its source, such as `new HashMap<>(syncMap)` or
+`new HashSet<>(syncList)` (#2378); `new ArrayList<>(syncList)` calls `toArray`, which the wrapper locks.
+A `Collections.synchronized*` wrapper takes its monitor inside each
 call and releases it before the next, and its javadoc requires the caller to hold it across an
 iteration. The hook asks `Thread.holdsLock` of the monitor the wrapper really uses: a synchronized
 list's own, and for a `keySet`, `values` or `entrySet` view the map's, which the woven call that

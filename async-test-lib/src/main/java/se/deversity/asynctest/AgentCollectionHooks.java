@@ -402,7 +402,7 @@ public final class AgentCollectionHooks {
     }
 
     /** {@return whether {@code collection} is one of the {@code Collections.synchronized*} wrappers} */
-    private static boolean synchronizedWrapper(Object collection) {
+    static boolean synchronizedWrapper(Object collection) {
         return collection.getClass().getName().startsWith("java.util.Collections$Synchronized");
     }
 
@@ -2142,7 +2142,7 @@ public final class AgentCollectionHooks {
     public static void mapPutAll(Map<Object, Object> receiver, Map<?, ?> entries) {
         ControlledSchedule.point();
         record(receiver, "putAll", true);
-        record(entries, "putAll", false);
+        AgentCopyHooks.addingAll(receiver, entries, JDK_PUT_ALL);
         claimsUntracked(receiver);
         NonAtomicConcurrentMapUpdateDetector detector =
                 AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
@@ -2957,7 +2957,7 @@ public final class AgentCollectionHooks {
                                            @Nullable Object monitor) {
         ControlledSchedule.point();
         record(receiver, "addAll", true);
-        record(elements, "addAll", false);
+        AgentCopyHooks.addingAll(receiver, elements, JDK_ADD_ALL);
         if (receiver instanceof Queue && Boolean.TRUE.equals(ADDS_ONE_BY_ONE.get(receiver.getClass()))) {
             return addEach(receiver, elements, monitor);
         }
