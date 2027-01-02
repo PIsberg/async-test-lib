@@ -51,4 +51,17 @@ public class SynchronizedIterationBean {
         }
         return count + new HashMap<>(map).size();
     }
+
+    /**
+     * Walks the entries and the keys of {@code map}, and copies it, inside {@code synchronized (lock)}.
+     *
+     * @param lock the monitor to hold
+     * @param map  the map to read
+     * @return how many entries the walks and the copy had
+     */
+    public int walkAndCopyHolding(Object lock, Map<?, ?> map) {
+        synchronized (lock) {
+            return walkAndCopy(map) + iterate(map.keySet());
+        }
+    }
 }

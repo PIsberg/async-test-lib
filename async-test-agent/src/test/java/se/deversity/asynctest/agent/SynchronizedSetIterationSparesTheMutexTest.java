@@ -15,6 +15,8 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.SortedMap;
+import java.util.TreeMap;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -36,6 +38,9 @@ class SynchronizedSetIterationSparesTheMutexTest {
     /** Taken here, unwoven, so the run never sees the view come out of the map. */
     private static final Set<String> MAP_KEYS = MAP.keySet();
     private static final Properties PROPERTIES = new Properties();
+    private static final SortedMap<String, String> SORTED =
+            Collections.synchronizedSortedMap(new TreeMap<>(Map.of("a", "1", "b", "2")));
+    private static final SortedMap<String, String> PART = SORTED.headMap("b");
 
     static {
         PROPERTIES.setProperty("a", "1");
@@ -71,6 +76,12 @@ class SynchronizedSetIterationSparesTheMutexTest {
     @AsyncTest(threads = 2, invocations = 2, includes = DetectorType.SYNCHRONIZED_COLLECTION_ITERATION)
     void walksPropertiesUnderNoLock() {
         BEAN.walkAndCopy(PROPERTIES);
+    }
+
+    /** The lock of a part of a synchronized map is the map's, as the javadoc of {@code synchronizedSortedMap} shows it (#2380). */
+    @AsyncTest(threads = 2, invocations = 2, includes = DetectorType.SYNCHRONIZED_COLLECTION_ITERATION)
+    void walksAPartOfAMapHoldingTheMap() {
+        BEAN.walkAndCopyHolding(SORTED, PART);
     }
 
     @AfterAll

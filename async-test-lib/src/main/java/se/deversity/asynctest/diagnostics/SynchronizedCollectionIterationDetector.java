@@ -206,11 +206,12 @@ public class SynchronizedCollectionIterationDetector extends AbstractInstanceDet
     public void agentIteration(Object collection, Thread thread) {
         if (collection == null || thread == null) return;
         Object owner = viewOwners.get(IdentityKey.lookup(collection));
-        Object mutex = owner == null ? SynchronizedMutexes.mutexOf(collection) : null;
+        Object mutex = SynchronizedMutexes.mutexOf(collection);
         Object monitor;
         String label;
         if (owner != null) {
-            monitor = owner;
+            // The owner can itself be a part of a map, a subMap or headMap, which locks the whole one (#2380).
+            monitor = mutex != null ? mutex : owner;
             label = owner.getClass().getSimpleName() + " view";
         } else if (mutex != null) {
             // The wrapper's own lock, read with java.util opened by the agent (#996): itself for a

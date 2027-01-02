@@ -76,6 +76,8 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   It ordered nobody, so a correct hand-over made with one was reported.
 - **`SYNCHRONIZED_COLLECTION_ITERATION` no longer reports a walk of a `Properties`** (#2379). Its views are built
   as a synchronized wrapper's are, but since JDK 9 their iterators are safe beside a writer, and its javadoc says so.
+- **Nor a walk of a part of a `synchronizedSortedMap` made under the lock of the map** (#2380), which is how the
+  javadoc of `Collections.synchronizedSortedMap` says to walk a `subMap`, `headMap` or `tailMap`.
 - **The README's first example passed on the race it shows** (#2371). It set `failOn = FailOn.CRITICAL` and said that
   makes a finding fail the test, but the race is `HIGH`, so the run printed it and was green. It says
   `FailOn.HIGH` now, in the Maven and the Gradle quick start.

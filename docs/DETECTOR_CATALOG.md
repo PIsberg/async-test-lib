@@ -792,7 +792,7 @@ A `Collections.synchronized*` wrapper takes its monitor inside each
 call and releases it before the next, and its javadoc requires the caller to hold it across an
 iteration. The hook asks `Thread.holdsLock` of the monitor the wrapper really uses: a synchronized
 list's own, and for a `keySet`, `values` or `entrySet` view the map's, which the woven call that
-returned the view records. Any other wrapper, a set or a view the run did not see being made
+returned the view records; for a view of a `subMap`, `headMap` or `tailMap` that is the whole map's (#2380). Any other wrapper, a set or a view the run did not see being made
 included, is judged against its private `mutex`, the monitor its methods really lock: the agent
 opens `java.util` to the library under collection weaving so it can be read (#996), and
 `JdkSynchronizedWrapperShapeCanaryTest` fails the build on a JDK that moves the field. Without that
