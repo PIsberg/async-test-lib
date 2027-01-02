@@ -51,6 +51,11 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Fixed
 
+- **The agent can no longer hang the JVM through a `hashCode()` of your own threads** (#2382). Byte Buddy notes which thread
+  is weaving a class in a map of threads, so it called `hashCode()` on a thread of a class of yours in a lock that every
+  thread takes as it loads a class. Two threads then waited for each other for good, seen once on CI as a build that
+  stood still for 49 minutes. A `hashCode()` that throws left the class that was loading unwoven, and so did a thread that equals one
+  that was weaving. The agent now tells threads apart by their id.
 - **With the agent, the tasks of a scheduler of your own class are followed** (#2294). A task given to a
   `ScheduledThreadPoolExecutor` was part of the run only when the scheduler was of exactly that class. With a subclass a
   race between its tasks was missed, by `execute`, `submit` and every `schedule` form, and a correct program that read a
