@@ -75,6 +75,35 @@ class TelemetryRegistryTest {
                 "the event reached the callback before flush returned: " + seen);
     }
 
+    /**
+     * A thread that loses the processor between claiming its slot and writing it held back what every other thread had
+     * published after it: the flush returned without, and the run was judged on less than it had recorded (#2384).
+     */
+    @Test
+    void aFlushWaitsForASlotThatIsClaimedAndNotYetWritten() throws Exception {
+        List<String> seen = Collections.synchronizedList(new ArrayList<>());
+        TelemetryRegistry.start((threadId, targetField, isWrite) -> seen.add(targetField));
+        TelemetryEventBuffer buffer = TelemetryRegistry.buffer();
+        Runnable write = buffer.claimForTest("InTheSlot");
+        TelemetryRegistry.recordAccess(Thread.currentThread().threadId(), "AfterTheSlot", "setA");
+        Thread stalled = new Thread(() -> {
+            try {
+                Thread.sleep(100);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            write.run();
+        });
+        stalled.start();
+
+        TelemetryRegistry.flush();
+        List<String> flushed = List.copyOf(seen);
+
+        stalled.join();
+        assertEquals(List.of("InTheSlot"), flushed.stream().filter("InTheSlot"::equals).toList(), "flushed: " + flushed);
+        assertTrue(flushed.stream().anyMatch(f -> f.startsWith("AfterTheSlot")), "flushed: " + flushed);
+    }
+
     @Test
     void recordAccessAfterStopIsDiscardedInsteadOfBuffered() {
         TelemetryRegistry.start();

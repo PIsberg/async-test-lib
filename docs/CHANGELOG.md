@@ -59,6 +59,9 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 - **The report of a hang does not run your threads' `hashCode()`** (#2383). Four detectors asked `Thread.getAllStackTraces()`,
   which puts every live thread in a map. One whose `hashCode()` throws cost `StaticInitDeadlockDetector` its look at the live
   threads, and one that waits kept the report of a timed-out run from ever being made.
+- **With the agent, a run is no longer judged before all that it recorded has arrived** (#2384). A thread stopped by the
+  scheduler in the middle of recording an access held back what other threads recorded after it, and a race among those
+  went unreported.
 - **With the agent, the tasks of a scheduler of your own class are followed** (#2294). A task given to a
   `ScheduledThreadPoolExecutor` was part of the run only when the scheduler was of exactly that class. With a subclass a
   race between its tasks was missed, by `execute`, `submit` and every `schedule` form, and a correct program that read a

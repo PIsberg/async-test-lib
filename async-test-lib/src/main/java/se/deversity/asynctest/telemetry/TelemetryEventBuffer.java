@@ -605,6 +605,21 @@ public final class TelemetryEventBuffer {
     }
 
     /**
+     * Claims a slot as {@link #publish} does, for a test that has the thread stop there.
+     *
+     * @param targetField the field of the event
+     * @return what writes the slot
+     */
+    Runnable claimForTest(String targetField) {
+        long seq = producerCursor.incrementAndGet();
+        AccessEvent event = ringBuffer[(int) (seq & mask)];
+        return () -> {
+            event.targetField = targetField;
+            SEQ_VH.setRelease(event, seq);
+        };
+    }
+
+    /**
      * Number of events {@link #publish} dropped after the full-buffer wait bound expired,
      * i.e. after ~1s of a full buffer with no consumer progress. Zero in any healthy
      * pipeline; nonzero means events were being published with no live drain thread.
