@@ -51,7 +51,7 @@ class PooledHandOffAsyncTest {
         finder = new PooledScratchFinder();
     }
 
-    @AsyncTest(threads = 6, invocations = 300, detectAll = true)
+    @AsyncTest(threads = 6, invocations = 300, detectAll = true, timeoutMs = 30_000)
     void find() {
         finder.find(String.class);
     }
