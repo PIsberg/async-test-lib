@@ -1,12 +1,15 @@
 package se.deversity.asynctest;
 
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.List;
+import java.util.Map;
 import java.util.Timer;
 import java.util.TimerTask;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
@@ -82,6 +85,27 @@ class TimerTaskHooksTest {
         task.cancel();
 
         assertEquals(List.of(context, context, context), new ArrayList<>(task.during).subList(0, 3));
+    }
+
+    @Test
+    void aTaskScheduledForADateRunsInsideTheRun() throws InterruptedException {
+        AsyncTestContext context = installed();
+        Date now = new Date();
+        Map<String, Consumer<TimerTask>> forms = Map.of(
+                "schedule(task, Date)", task -> AgentConcurrencyUtilHooks.timerSchedule(timer, task, now),
+                "schedule(task, Date, long)", task -> AgentConcurrencyUtilHooks.timerSchedule(timer, task, now, 1L),
+                "scheduleAtFixedRate(task, Date, long)",
+                task -> AgentConcurrencyUtilHooks.timerScheduleAtFixedRate(timer, task, now, 1L));
+        for (Map.Entry<String, Consumer<TimerTask>> form : forms.entrySet()) {
+            boolean periodic = form.getKey().endsWith("long)");
+            Noting task = new Noting(periodic ? 2 : 1);
+            form.getValue().accept(task);
+            assertTrue(task.runs.await(10, TimeUnit.SECONDS), form.getKey() + " ran the task, a periodic one again");
+            task.cancel();
+            assertSame(context, task.during.get(0), form.getKey());
+            assertSame(context, task.during.get(task.during.size() - 1), form.getKey());
+            assertNull(task.after.get(0), form.getKey());
+        }
     }
 
     @Test

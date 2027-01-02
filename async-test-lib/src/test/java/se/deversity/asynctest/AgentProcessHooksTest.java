@@ -8,13 +8,18 @@ import se.deversity.asynctest.diagnostics.ProcessStreamStarvationDetector;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.PipedInputStream;
+import java.io.PipedOutputStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -50,6 +55,49 @@ class AgentProcessHooksTest {
 
     private static void installed() {
         AsyncTestContext.install(new AsyncTestContext(AsyncTestConfig.builder().detectAll(true).build()));
+    }
+
+    /** One of the three ways to read a pipe, or to write one. */
+    private interface PipeCall<S> {
+        int on(S end) throws IOException;
+    }
+
+    @Test
+    @DisplayName("the piped hooks move the bytes, and a thread that reads the pipe it writes is reported whichever way it reads")
+    void everyPipedReadIsSeen() throws Exception {
+        PipedOutputStream out = new PipedOutputStream();
+        PipedInputStream in = new PipedInputStream(out);
+        AgentConcurrencyUtilHooks.pipedWrite(out, 7);
+        AgentConcurrencyUtilHooks.pipedWrite(out, new byte[] {0, 8, 9, 0}, 1, 2);
+        AgentConcurrencyUtilHooks.pipedWrite(out, new byte[] {10});
+        assertEquals(7, AgentConcurrencyUtilHooks.pipedRead(in));
+        byte[] into = new byte[3];
+        assertEquals(2, AgentConcurrencyUtilHooks.pipedRead(in, into, 1, 2));
+        assertArrayEquals(new byte[] {0, 8, 9}, into);
+        assertEquals(1, AgentConcurrencyUtilHooks.pipedRead(in, into));
+        assertEquals(10, into[0]);
+
+        Map<String, PipeCall<PipedInputStream>> reads = Map.of(
+                "read()", end -> AgentConcurrencyUtilHooks.pipedRead(end),
+                "read(byte[], int, int)", end -> AgentConcurrencyUtilHooks.pipedRead(end, new byte[1], 0, 1),
+                "read(byte[])", end -> AgentConcurrencyUtilHooks.pipedRead(end, new byte[1]));
+        for (Map.Entry<String, PipeCall<PipedInputStream>> read : reads.entrySet()) {
+            for (boolean sameThread : new boolean[] {true, false}) {
+                PipedOutputStream writing = new PipedOutputStream();
+                PipedInputStream reading = new PipedInputStream(writing);
+                installed();
+                try {
+                    ProcessStreamStarvationDetector detector = AsyncTestContext.processStreamStarvationDetector();
+                    writing.write(1);
+                    // By hand: which pipe a stream writes into is private to java.io, which only the agent opens.
+                    detector.recordPipeWrite(reading, sameThread ? Thread.currentThread() : new Thread("writer"));
+                    read.getValue().on(reading);
+                    assertEquals(sameThread, detector.analyze().hasIssues(), read.getKey() + ", one thread on both ends: " + sameThread);
+                } finally {
+                    AsyncTestContext.uninstall();
+                }
+            }
+        }
     }
 
     @Test

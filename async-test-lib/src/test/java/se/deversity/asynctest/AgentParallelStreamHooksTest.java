@@ -440,6 +440,8 @@ class AgentParallelStreamHooksTest {
         assertEquals(java.util.Optional.of(0), AgentConcurrencyUtilHooks.streamFindFirst(numbers()));
         assertTrue(AgentConcurrencyUtilHooks.streamFindAny(numbers()).isPresent());
         assertEquals(ELEMENTS, AgentConcurrencyUtilHooks.streamToArray(numbers()).length);
+        assertEquals(Integer[].class, AgentConcurrencyUtilHooks.streamToArray(numbers(), Integer[]::new).getClass(),
+                "the array is the one the caller's generator made");
         List<Object> ordered = new ArrayList<>();
         AgentConcurrencyUtilHooks.streamForEachOrdered(numbers(), ordered::add);
         assertEquals(IntStream.range(0, ELEMENTS).boxed().collect(Collectors.toList()), ordered);

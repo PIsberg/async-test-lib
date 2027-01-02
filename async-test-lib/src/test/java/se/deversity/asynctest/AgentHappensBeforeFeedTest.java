@@ -29,6 +29,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicIntegerArray;
@@ -3128,7 +3129,7 @@ class AgentHappensBeforeFeedTest {
      * {@code lateWrite} each also writes its own box again after the exchange, where the partner
      * is already reading it (#741).
      */
-    private static boolean exchangeReported(boolean woven, boolean lateWrite)
+    private static boolean exchangeReported(boolean woven, boolean timed, boolean lateWrite)
             throws InterruptedException {
         RaceConditionDetector detector = new RaceConditionDetector();
         Exchanger<Object> exchanger = new Exchanger<>();
@@ -3139,10 +3140,14 @@ class AgentHappensBeforeFeedTest {
             detector.recordFieldWrite(mine, "value");
             Object theirs;
             try {
-                theirs = woven ? AgentConcurrencyUtilHooks.exchange(exchanger, mine)
-                        : exchanger.exchange(mine);
+                theirs = !woven ? exchanger.exchange(mine)
+                        : timed ? AgentConcurrencyUtilHooks.exchange(exchanger, mine, 30, TimeUnit.SECONDS)
+                        : AgentConcurrencyUtilHooks.exchange(exchanger, mine);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
+                return;
+            } catch (TimeoutException e) {
+                setUpWrong.set("no partner came");
                 return;
             }
             if (!(theirs instanceof Box) || theirs == mine) {
@@ -3168,13 +3173,15 @@ class AgentHappensBeforeFeedTest {
     @Test
     @DisplayName("a woven exchange orders each side's writes before its partner's reads (#741)")
     void exchangePublishes() throws InterruptedException {
-        assertFalse(exchangeReported(true, false),
-                "each thread wrote its box before exchange and read the partner's after it: the "
-                        + "Exchanger orders them");
-        assertTrue(exchangeReported(true, true),
-                "each thread wrote its box again after the exchange, which orders nothing before "
-                        + "the partner's read");
-        assertTrue(exchangeReported(false, false), "the unwoven twin: nothing told the model");
+        for (boolean timed : new boolean[] {false, true}) {
+            assertFalse(exchangeReported(true, timed, false),
+                    "each thread wrote its box before exchange and read the partner's after it: the "
+                            + "Exchanger orders them, timed " + timed);
+            assertTrue(exchangeReported(true, timed, true),
+                    "each thread wrote its box again after the exchange, which orders nothing before "
+                            + "the partner's read, timed " + timed);
+        }
+        assertTrue(exchangeReported(false, false, false), "the unwoven twin: nothing told the model");
     }
 
     /** What the reader below reads out of an atomic slot, and how the writer filled it. */
