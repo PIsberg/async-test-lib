@@ -13,6 +13,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.lang.invoke.MethodHandle;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.List;
@@ -52,6 +53,19 @@ class CollectionCopyWeaverTest {
          */
         public static void copied(Object source, Object copy) {
             HEARD.addAll(List.of("copied", source, copy));
+        }
+
+        /**
+         * @param original the constructor or method a reference names
+         * @param source   what it is given
+         * @return what it made
+         * @throws Throwable what it threw
+         */
+        public static Object copy(MethodHandle original, Object source) throws Throwable {
+            copying(source);
+            Object copy = original.invoke(source);
+            copied(source, copy);
+            return copy;
         }
     }
 
@@ -115,6 +129,21 @@ class CollectionCopyWeaverTest {
         assertEquals("3.5[one]1", woven().getMethod("amongTwoSlotValues", Collection.class, long.class, double.class)
                 .invoke(null, source, 1L, 2.5));
         assertEquals(List.of("copying", source, "copied", source, source), HEARD);
+    }
+
+    @Test
+    @DisplayName("a reference to a copying constructor or a copyOf is handed over each time it is called (#2376)")
+    void aReferenceIsHandedOver() throws ReflectiveOperationException {
+        List<Object> source = List.of("one");
+        for (String method : List.of("byReference", "byCopyOfReference", "byAKeptReference")) {
+            Object copy = call(method, Collection.class, source);
+            assertEquals(List.of("copying", source, "copied", source, copy), HEARD, method);
+            assertSame(copy, HEARD.get(4), method + " hands over the copy the program gets");
+        }
+        call("byReferenceForNothing", Collection.class, source);
+        assertEquals(List.of("copying", source, "copied", source, source), HEARD);
+        assertEquals(List.of(), call("byReferenceWithACapacity", int.class, 1));
+        assertEquals(List.of(), HEARD, "no source");
     }
 
     @Test

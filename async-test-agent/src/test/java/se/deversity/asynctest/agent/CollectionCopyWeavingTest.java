@@ -68,6 +68,7 @@ class CollectionCopyWeavingTest {
         copies.put("new TreeMap(map)", CollectionCopyBean::useACopyOfTheMap);
         copies.put("Map.copyOf(map)", CollectionCopyBean::useAnImmutableCopyOfTheMap);
         copies.put("a copy of a copy", CollectionCopyBean::useANestedCopy);
+        copies.put("ArrayList::new", CollectionCopyBean::useACopyOfTheQueueByReference);
         assertEquals(List.of(), reportedOf(copies, CollectionCopyBean::publish));
     }
 
@@ -97,6 +98,9 @@ class CollectionCopyWeavingTest {
         copies.put("addAll(list)", CollectionCopyBean::addTheListToAnother);
         copies.put("new HashMap(map)", CollectionCopyBean::copyTheMap);
         copies.put("putAll(map)", CollectionCopyBean::putTheMapIntoAnother);
+        copies.put("ArrayList::new", CollectionCopyBean::copyTheListByReference);
+        copies.put("List::copyOf", CollectionCopyBean::copyTheListByCopyOfReference);
+        copies.put("HashMap::new", CollectionCopyBean::copyTheMapByReference);
         assertEquals(new ArrayList<>(copies.keySet()), reportedBy(SHARED, CollectionCopyBean::store, copies));
     }
 
@@ -106,6 +110,7 @@ class CollectionCopyWeavingTest {
         Map<String, ToIntFunction<CollectionCopyBean>> copies = new LinkedHashMap<>();
         copies.put("new ArrayList(list)", CollectionCopyBean::copyTheListUnderTheLock);
         copies.put("Map.copyOf(map)", CollectionCopyBean::copyTheMapUnderTheLock);
+        copies.put("ArrayList::new", CollectionCopyBean::copyTheListByReferenceUnderTheLock);
         assertEquals(List.of(), reportedBy(SHARED, CollectionCopyBean::store, copies));
     }
 

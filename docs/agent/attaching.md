@@ -562,8 +562,8 @@ against `EnumMap` carries a descriptor the `Map.put` row does not match. `get`, 
 A copy counts as a read of its source (#2374): a constructor of `java.util` that takes the source alone,
 `new ArrayList<>(shared)`, a `copyOf`, and the source of an `addAll` or `putAll`. So are Kotlin's `toList`,
 `toMutableList`, `toSet`, `toMutableSet`, `toHashSet`, `sorted`, `reversed`, `distinct`, `toMap`, `toMutableMap` and
-`toSortedMap` (#2375). So a snapshot of a shared list taken under no lock is reported with the writes it races with. A
-copy through a method reference, `ArrayList::new` or `List::copyOf`, is not seen (#2376).
+`toSortedMap` (#2375), and a copy made through a method reference, `ArrayList::new` or `List::copyOf` (#2376). So a
+snapshot of a shared list taken under no lock is reported with the writes it races with.
 
 The same option rewrites the blocking I/O calls `BLOCKING_IO_UNDER_LOCK` judges (#2185): `Files`
 reads and writes, host-name lookups, `HttpClient.send`, `Socket.connect`, `FileChannel` I/O, JDBC

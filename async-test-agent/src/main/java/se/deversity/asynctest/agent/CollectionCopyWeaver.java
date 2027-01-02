@@ -1,5 +1,6 @@
 package se.deversity.asynctest.agent;
 
+import java.lang.invoke.MethodHandle;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.Map;
@@ -25,6 +26,12 @@ import net.bytebuddy.jar.asm.Type;
  *
  * <p>A constructor gets what follows the call only where the two references are known to be there: its {@code NEW} was
  * followed by a {@code DUP} at once. A {@code super(source)} has one, {@code this}, and gets the first hook alone.
+ *
+ * <p>A reference to such a constructor or method, {@code ArrayList::new}, is called from a class the JVM makes and no
+ * agent can weave. Its {@code invokedynamic} captures the constructor as a {@code MethodHandle}, pushed by an
+ * {@code LDC} before it, and names {@code copy(MethodHandle, Object)}, which makes the call between the two hooks
+ * (#2376). That is done in a static initializer too, where the copies themselves are left alone: what it keeps in a
+ * constant is called later, by any thread.
  */
 final class CollectionCopyWeaver extends InstructionWeaver {
 
@@ -64,6 +71,7 @@ final class CollectionCopyWeaver extends InstructionWeaver {
         try {
             hooks.getMethod("copying", Object.class);
             hooks.getMethod("copied", Object.class, Object.class);
+            hooks.getMethod("copy", MethodHandle.class, Object.class);
         } catch (NoSuchMethodException e) {
             throw new IllegalStateException("no copy hooks on " + hooks.getName()
                     + "; agent and library versions disagree", e);
@@ -73,13 +81,15 @@ final class CollectionCopyWeaver extends InstructionWeaver {
 
     @Override
     MethodVisitor weaving(String name, MethodVisitor delegate) {
-        // No other thread reads what a static initializer builds, as for its other collection calls.
-        return "<clinit>".equals(name) ? delegate : new CopyVisitor(delegate, hookOwner);
+        return new CopyVisitor(delegate, hookOwner, "<clinit>".equals(name));
     }
 
     private static final class CopyVisitor extends MethodVisitor {
 
         private final String hookOwner;
+
+        /** No other thread reads what a static initializer builds, as for its other collection calls. */
+        private final boolean onlyReferences;
 
         /** The {@code new} expressions not yet initialised, innermost first: the type, or "" when no {@code DUP} followed. */
         private final Deque<String> open = new ArrayDeque<>();
@@ -87,9 +97,10 @@ final class CollectionCopyWeaver extends InstructionWeaver {
         /** The type of the {@code NEW} that was the instruction before this one, or "". */
         private String justOpened = "";
 
-        CopyVisitor(MethodVisitor delegate, String hookOwner) {
+        CopyVisitor(MethodVisitor delegate, String hookOwner, boolean onlyReferences) {
             super(Opcodes.ASM9, delegate);
             this.hookOwner = hookOwner;
+            this.onlyReferences = onlyReferences;
         }
 
         @Override
@@ -143,7 +154,16 @@ final class CollectionCopyWeaver extends InstructionWeaver {
         @Override
         public void visitInvokeDynamicInsn(String name, String descriptor, Handle bootstrap, Object... arguments) {
             justOpened = "";
-            super.visitInvokeDynamicInsn(name, descriptor, bootstrap, arguments);
+            Handle named = LambdaImplementations.replaceableImplementation(bootstrap, arguments);
+            if (named == null || !descriptor.startsWith("()") || !copies(named)) {
+                super.visitInvokeDynamicInsn(name, descriptor, bootstrap, arguments);
+                return;
+            }
+            Object[] redirected = arguments.clone();
+            redirected[1] = new Handle(Opcodes.H_INVOKESTATIC, hookOwner, "copy",
+                    "(Ljava/lang/invoke/MethodHandle;Ljava/lang/Object;)Ljava/lang/Object;", false);
+            super.visitLdcInsn(named);
+            super.visitInvokeDynamicInsn(name, "(Ljava/lang/invoke/MethodHandle;" + descriptor.substring(1), bootstrap, redirected);
         }
 
         @Override
@@ -158,7 +178,7 @@ final class CollectionCopyWeaver extends InstructionWeaver {
             boolean constructor = opcode == Opcodes.INVOKESPECIAL && "<init>".equals(name);
             // Nothing open: a super(...) or this(...).
             String opened = constructor && !open.isEmpty() ? open.pop() : "";
-            if (!copies(opcode, owner, name, descriptor)) {
+            if (onlyReferences || !copies(opcode, owner, name, descriptor)) {
                 super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
                 return;
             }
@@ -175,6 +195,12 @@ final class CollectionCopyWeaver extends InstructionWeaver {
             super.visitInsn(Opcodes.SWAP);
             super.visitInsn(Opcodes.POP);
         }
+    }
+
+    private static boolean copies(Handle named) {
+        int opcode = named.getTag() == Opcodes.H_NEWINVOKESPECIAL ? Opcodes.INVOKESPECIAL
+                : named.getTag() == Opcodes.H_INVOKESTATIC ? Opcodes.INVOKESTATIC : Opcodes.NOP;
+        return copies(opcode, named.getOwner(), named.getName(), named.getDesc());
     }
 
     /** {@return whether the call copies its one argument, a collection or a map, into a new one of {@code java.util}} */

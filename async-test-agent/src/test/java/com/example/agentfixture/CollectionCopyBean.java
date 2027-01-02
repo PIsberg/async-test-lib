@@ -15,6 +15,7 @@ import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Function;
 
 /** Containers whose owner hands out a copy made with a constructor or {@code copyOf}, the usual way to take a snapshot. */
 public class CollectionCopyBean {
@@ -39,6 +40,32 @@ public class CollectionCopyBean {
 
     private final List<Item> list = new ArrayList<>();
     private final Map<String, Item> map = new HashMap<>();
+
+    // What a reference names is called from a class the JVM makes, which nobody can weave (#2376).
+    private static final Function<Collection<Item>, List<Item>> TO_LIST = ArrayList::new;
+    private static final Function<Collection<Item>, List<Item>> TO_IMMUTABLE = List::copyOf;
+    private static final Function<Map<String, Item>, Map<String, Item>> TO_MAP = HashMap::new;
+
+    public int copyTheListByReference() {
+        return TO_LIST.apply(list).size();
+    }
+
+    public int copyTheListByCopyOfReference() {
+        return TO_IMMUTABLE.apply(list).size();
+    }
+
+    public int copyTheMapByReference() {
+        return TO_MAP.apply(map).size();
+    }
+
+    public synchronized int copyTheListByReferenceUnderTheLock() {
+        return TO_LIST.apply(list).size();
+    }
+
+    public int useACopyOfTheQueueByReference() {
+        Item item = TO_LIST.apply(queue).get(0);
+        return ++item.uses;
+    }
 
     private final List<Item> syncList = Collections.synchronizedList(new ArrayList<>());
     private final Map<String, Item> syncMap = Collections.synchronizedMap(new HashMap<>());

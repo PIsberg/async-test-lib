@@ -32,7 +32,8 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 - **With `collections=true`, a copy of a shared collection is a read of it** (#2374). One thread adds to a list under a
   lock, another takes `new ArrayList<>(list)` under none: that race was silent, and so were `List.copyOf(list)`,
   `new HashMap<>(map)`, and the source of an `addAll` or `putAll`.
-- **So is a copy made with Kotlin's `toList()`, `toSet()`, `toMap()` and their kin** (#2375).
+- **So is a copy made with Kotlin's `toList()`, `toSet()`, `toMap()` and their kin** (#2375), **and one made through a
+  method reference**, `ArrayList::new` or `List::copyOf` (#2376).
 - **An entry lost between a snapshot of a map and the `clear` after it is reported when the snapshot is a copy of the
   map itself** (#2013): `Map<K, V> batch = new HashMap<>(map); map.clear();` beside a `put`. It was for `map.values()`.
 - **`SYNCHRONIZED_COLLECTION_ITERATION` reports a copy that walks a synchronized wrapper without its lock** (#2378).

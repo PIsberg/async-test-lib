@@ -1,5 +1,6 @@
 package se.deversity.asynctest;
 
+import java.lang.invoke.MethodHandle;
 import java.util.ArrayDeque;
 import java.util.Collection;
 import java.util.Hashtable;
@@ -80,6 +81,23 @@ public final class AgentCopyHooks {
         } else if (copy instanceof Collection<?> collection) {
             collection.forEach(receiving);
         }
+    }
+
+    /**
+     * Makes the copy that a reference such as {@code ArrayList::new} names (#2376). The JVM makes that call from a
+     * class of its own, which is not woven, so the agent points the reference here.
+     *
+     * @param original the constructor or method the reference names
+     * @param source   the collection or map it is given
+     * @return what {@code original} made of the source, which no other thread has yet
+     * @throws Throwable what {@code original} throws
+     * @since 1.18.0
+     */
+    public static @Nullable Object copy(MethodHandle original, @Nullable Object source) throws Throwable {
+        copying(source);
+        Object copy = original.invoke(source);
+        copied(source, copy);
+        return copy;
     }
 
     /**

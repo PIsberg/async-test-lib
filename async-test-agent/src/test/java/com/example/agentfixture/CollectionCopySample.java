@@ -9,6 +9,10 @@ import java.util.Map;
 import java.util.PriorityQueue;
 import java.util.SortedSet;
 import java.util.TreeSet;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.IntFunction;
+import java.util.function.UnaryOperator;
 
 /** The shapes javac gives a copy of a collection, each of which has to verify once it is woven (#2374). */
 public class CollectionCopySample extends ArrayList<Object> {
@@ -63,6 +67,36 @@ public class CollectionCopySample extends ArrayList<Object> {
     /** A long and a double lie under the new object on the stack. */
     public static String amongTwoSlotValues(Collection<?> source, long before, double after) {
         return before + after + String.valueOf(new ArrayList<>(source)) + before;
+    }
+
+    /** A reference kept by the static initializer and called by whoever comes later (#2376). */
+    static final Function<Collection<Object>, List<Object>> KEPT = ArrayList::new;
+
+    public static Object byAKeptReference(Collection<Object> source) {
+        return KEPT.apply(source);
+    }
+
+    public static Object byReference(Collection<Object> source) {
+        Function<Collection<Object>, Object> copy = HashSet::new;
+        return copy.apply(source);
+    }
+
+    public static Object byCopyOfReference(Collection<Object> source) {
+        UnaryOperator<Collection<Object>> copy = List::copyOf;
+        return copy.apply(source);
+    }
+
+    /** A reference whose copy nobody is given. */
+    public static Object byReferenceForNothing(Collection<Object> source) {
+        Consumer<Collection<Object>> copy = ArrayList::new;
+        copy.accept(source);
+        return source;
+    }
+
+    /** Takes a capacity and no source. */
+    public static Object byReferenceWithACapacity(int capacity) {
+        IntFunction<List<Object>> sized = ArrayList::new;
+        return sized.apply(capacity);
     }
 
     /** Takes no source, so it is no copy. */
