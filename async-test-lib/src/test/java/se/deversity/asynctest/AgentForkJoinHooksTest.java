@@ -410,6 +410,36 @@ class AgentForkJoinHooksTest {
     }
 
     @Test
+    @DisplayName("a task that is taken back with tryUnfork and run by hand belongs to the thread that does so (#2293)")
+    void aTaskTakenBackIsTheThreadsOwn() throws InterruptedException {
+        ForkJoinPool one = new ForkJoinPool(1); // so that nobody takes the part meanwhile
+        try {
+            for (boolean racing : List.of(false, true)) {
+                String field = racing ? "shared" : "own";
+                Task whole = new Task(() -> {
+                    update(field);
+                    Task part = new Task(() -> update(field));
+                    AgentForkJoinHooks.fork(erased(part));
+                    assertTrue(part.tryUnfork(), "nobody else runs it");
+                    part.compute();
+                    update(field);
+                });
+                onAThread(() -> AgentForkJoinHooks.poolExecute(one, whole));
+                waitUnseen(whole, one);
+                onAThread(() -> {
+                    if (!racing) {
+                        AgentForkJoinHooks.join(erased(whole));
+                    }
+                    update(field);
+                });
+                assertEquals(racing, detector.analyzeRaceConditions().toString().contains("." + field + ": "), "races: " + racing);
+            }
+        } finally {
+            one.shutdownNow();
+        }
+    }
+
+    @Test
     @DisplayName("whoever runs a task that is still in another's queue comes after nobody")
     void aTaskStillQueuedOrdersNobody() throws InterruptedException {
         ForkJoinPool one = new ForkJoinPool(1);
