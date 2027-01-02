@@ -2,6 +2,7 @@ package se.deversity.asynctest.diagnostics;
 
 import se.deversity.asynctest.DetectorFailurePolicy;
 import se.deversity.asynctest.report.Violation;
+import java.lang.management.ThreadInfo;
 import java.lang.ref.WeakReference;
 import java.time.Duration;
 import java.time.Instant;
@@ -1270,18 +1271,10 @@ public class MissedSignalDetector implements RoundScoped {
         private @Nullable Collection<StackTraceElement[]> stacks;
 
         @Override
-        @SuppressWarnings("ReferenceEquality") // the analysing thread itself, not an equal one
         public Collection<StackTraceElement[]> get() {
             Collection<StackTraceElement[]> read = stacks;
             if (read == null) {
-                Thread analysing = Thread.currentThread();
-                List<StackTraceElement[]> others = new ArrayList<>();
-                for (Map.Entry<Thread, StackTraceElement[]> entry : Thread.getAllStackTraces().entrySet()) {
-                    if (entry.getKey() != analysing) { // NOPMD CompareObjectsWithEquals - this very thread
-                        others.add(entry.getValue());
-                    }
-                }
-                read = others;
+                read = SiteCapture.otherPlatformThreads().stream().map(ThreadInfo::getStackTrace).toList();
                 stacks = read;
             }
             return read;

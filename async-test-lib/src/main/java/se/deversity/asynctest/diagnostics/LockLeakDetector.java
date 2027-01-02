@@ -400,15 +400,14 @@ public class LockLeakDetector implements RoundScoped {
     }
 
     /**
-     * The live platform threads, listed at most once per analysis and only when a lock needs them:
-     * {@link Thread#getAllStackTraces()} walks every stack in the JVM.
+     * The live platform threads, listed at most once per analysis and only when a lock needs them.
      */
     private static final class PlatformThreads {
-        private @Nullable Set<Thread> threads;
+        private @Nullable List<Thread> threads;
 
-        Set<Thread> get() {
+        List<Thread> get() {
             if (threads == null) {
-                threads = Thread.getAllStackTraces().keySet();
+                threads = SiteCapture.livePlatformThreads();
             }
             return threads;
         }
@@ -623,7 +622,7 @@ public class LockLeakDetector implements RoundScoped {
      * recorded against the lock and carries the recorded thread's non-empty name.
      */
     private static @Nullable String confirmedHold(ReentrantLock lock, @Nullable Thread recorded,
-                                                  Set<Thread> platformThreads, Set<Thread> recordedThreads) {
+                                                  List<Thread> platformThreads, Set<Thread> recordedThreads) {
         if (!lock.isLocked() || lock.isHeldByCurrentThread()) {
             return null;
         }

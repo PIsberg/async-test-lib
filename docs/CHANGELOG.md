@@ -56,6 +56,9 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   thread takes as it loads a class. Two threads then waited for each other for good, seen once on CI as a build that
   stood still for 49 minutes. A `hashCode()` that throws left the class that was loading unwoven, and so did a thread that equals one
   that was weaving. The agent now tells threads apart by their id.
+- **The report of a hang does not run your threads' `hashCode()`** (#2383). Four detectors asked `Thread.getAllStackTraces()`,
+  which puts every live thread in a map. One whose `hashCode()` throws cost `StaticInitDeadlockDetector` its look at the live
+  threads, and one that waits kept the report of a timed-out run from ever being made.
 - **With the agent, the tasks of a scheduler of your own class are followed** (#2294). A task given to a
   `ScheduledThreadPoolExecutor` was part of the run only when the scheduler was of exactly that class. With a subclass a
   race between its tasks was missed, by `execute`, `submit` and every `schedule` form, and a correct program that read a

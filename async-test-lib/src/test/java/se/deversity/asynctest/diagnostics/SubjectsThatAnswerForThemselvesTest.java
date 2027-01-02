@@ -4,12 +4,15 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
+import java.util.concurrent.locks.ReentrantLock;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -56,6 +59,61 @@ class SubjectsThatAnswerForThemselvesTest {
         public StackTraceElement[] getStackTrace() {
             throw new UnsupportedOperationException("getStackTrace");
         }
+    }
+
+    /** A thread that refuses to be put in a map. */
+    private static final class UnhashedThread extends Thread {
+
+        private static final AtomicInteger ASKED = new AtomicInteger();
+
+        UnhashedThread(Runnable work) {
+            super(work, "unhashed");
+        }
+
+        @Override
+        public int hashCode() {
+            ASKED.incrementAndGet();
+            throw new UnsupportedOperationException("hashCode");
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            ASKED.incrementAndGet();
+            throw new UnsupportedOperationException("equals");
+        }
+    }
+
+    @Test
+    @DisplayName("an analysis that looks through all live threads asks none for its hash, and still sees them (#2383)")
+    void liveThreads() throws InterruptedException {
+        CountDownLatch done = new CountDownLatch(1);
+        Thread beside = new UnhashedThread(() -> waitsHere(done));
+        beside.start();
+        ReentrantLock lock = new ReentrantLock();
+        ReentrantLockDetector holders = new ReentrantLockDetector();
+        holders.registerLock(lock, "lock");
+        LockLeakDetector leaks = new LockLeakDetector();
+        Thread leaker = new Thread(() -> {
+            lock.lock();
+            holders.recordLockAcquired(lock, "leaker");
+            leaks.recordLockAcquired(lock, "lock");
+        }, "leaker");
+        leaker.start();
+        leaker.join();
+
+        new StaticInitDeadlockDetector().analyze();
+        String held = holders.analyze().toString();
+        String leaked = leaks.analyze().toString();
+        List<Thread> live = SiteCapture.livePlatformThreads();
+
+        done.countDown();
+        beside.join();
+        assertEquals(0, UnhashedThread.ASKED.get(), "the program's own code ran for a report");
+        assertTrue(held.contains("which has finished"), held);
+        assertTrue(leaked.contains("which has finished"), leaked);
+        assertTrue(live.stream().anyMatch(thread -> thread == beside), "the live threads are " + live);
+        assertTrue(live.stream().anyMatch(thread -> thread == Thread.currentThread()), "the live threads are " + live);
+        assertTrue(live.stream().noneMatch(thread -> thread == leaker), "that one has ended");
     }
 
     @Test

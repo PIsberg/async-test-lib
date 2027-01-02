@@ -73,7 +73,7 @@ final class VirtualThreadLockGraph {
      *
      * <p>{@code state} and {@code stack} play no part in cycle detection. They are here because
      * {@code StaticInitDeadlockDetector}'s live sample needs the same three facts about a virtual
-     * thread that {@code Thread.getAllStackTraces()} gives it about a platform one, and this is
+     * thread that {@code ThreadMXBean.dumpAllThreads} gives it about a platform one, and this is
      * the only place that can supply them. {@code state} is null on JDKs whose dump omits it. See
      * issue #376. {@code parkBlocker} and {@code parkBlockerOwner} are the lock a parked thread
      * waits for and the tid of the thread that owns it, both null where the dump does not say
