@@ -5,20 +5,11 @@ import java.util.Deque;
 import java.util.Map;
 import java.util.Set;
 
-import net.bytebuddy.asm.AsmVisitorWrapper;
-import net.bytebuddy.description.field.FieldDescription;
-import net.bytebuddy.description.field.FieldList;
-import net.bytebuddy.description.method.MethodList;
-import net.bytebuddy.description.type.TypeDescription;
-import net.bytebuddy.implementation.Implementation;
-import net.bytebuddy.jar.asm.ClassVisitor;
-import net.bytebuddy.jar.asm.ClassWriter;
 import net.bytebuddy.jar.asm.Handle;
 import net.bytebuddy.jar.asm.Label;
 import net.bytebuddy.jar.asm.MethodVisitor;
 import net.bytebuddy.jar.asm.Opcodes;
 import net.bytebuddy.jar.asm.Type;
-import net.bytebuddy.pool.TypePool;
 
 /**
  * Tells the library each time woven code copies a collection or a map: with a constructor of {@code java.util} that
@@ -35,7 +26,7 @@ import net.bytebuddy.pool.TypePool;
  * <p>A constructor gets what follows the call only where the two references are known to be there: its {@code NEW} was
  * followed by a {@code DUP} at once. A {@code super(source)} has one, {@code this}, and gets the first hook alone.
  */
-final class CollectionCopyWeaver implements AsmVisitorWrapper {
+final class CollectionCopyWeaver extends InstructionWeaver {
 
     /** The class holding the hooks, resolved in the weaving class loader. */
     static final String HOOKS = "se.deversity.asynctest.AgentCopyHooks";
@@ -81,33 +72,9 @@ final class CollectionCopyWeaver implements AsmVisitorWrapper {
     }
 
     @Override
-    public int mergeWriter(int flags) {
-        return flags | ClassWriter.COMPUTE_MAXS;
-    }
-
-    @Override
-    public int mergeReader(int flags) {
-        return flags;
-    }
-
-    @Override
-    public ClassVisitor wrap(TypeDescription instrumentedType,
-                             ClassVisitor classVisitor,
-                             Implementation.Context implementationContext,
-                             TypePool typePool,
-                             FieldList<FieldDescription.InDefinedShape> fields,
-                             MethodList<?> methods,
-                             int writerFlags,
-                             int readerFlags) {
-        return new ClassVisitor(Opcodes.ASM9, classVisitor) {
-            @Override
-            public MethodVisitor visitMethod(int access, String name, String descriptor,
-                                             String signature, String[] exceptions) {
-                MethodVisitor delegate = super.visitMethod(access, name, descriptor, signature, exceptions);
-                // No other thread reads what a static initializer builds, as for its other collection calls.
-                return "<clinit>".equals(name) ? delegate : new CopyVisitor(delegate, hookOwner);
-            }
-        };
+    MethodVisitor weaving(String name, MethodVisitor delegate) {
+        // No other thread reads what a static initializer builds, as for its other collection calls.
+        return "<clinit>".equals(name) ? delegate : new CopyVisitor(delegate, hookOwner);
     }
 
     private static final class CopyVisitor extends MethodVisitor {

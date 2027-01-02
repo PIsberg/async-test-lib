@@ -1,17 +1,9 @@
 package se.deversity.asynctest.agent;
 
 import net.bytebuddy.asm.AsmVisitorWrapper;
-import net.bytebuddy.description.field.FieldDescription;
-import net.bytebuddy.description.field.FieldList;
-import net.bytebuddy.description.method.MethodList;
-import net.bytebuddy.description.type.TypeDescription;
-import net.bytebuddy.implementation.Implementation;
-import net.bytebuddy.jar.asm.ClassVisitor;
-import net.bytebuddy.jar.asm.ClassWriter;
 import net.bytebuddy.jar.asm.ConstantDynamic;
 import net.bytebuddy.jar.asm.MethodVisitor;
 import net.bytebuddy.jar.asm.Opcodes;
-import net.bytebuddy.pool.TypePool;
 
 /**
  * Weaves every array element load and store, with {@code arrays=true} (#1250).
@@ -63,33 +55,11 @@ final class ArrayAccessWeaver {
     }
 
     /** Wraps each method a class visitor is handed, the type initializer excepted. */
-    private static final class ClassLevelWrapper implements AsmVisitorWrapper {
+    private static final class ClassLevelWrapper extends InstructionWeaver {
 
         @Override
-        public int mergeWriter(int flags) {
-            return flags | ClassWriter.COMPUTE_MAXS;
-        }
-
-        @Override
-        public int mergeReader(int flags) {
-            return flags;
-        }
-
-        @Override
-        public ClassVisitor wrap(TypeDescription instrumentedType, ClassVisitor classVisitor,
-                                 Implementation.Context implementationContext, TypePool typePool,
-                                 FieldList<FieldDescription.InDefinedShape> fields,
-                                 MethodList<?> methods, int writerFlags, int readerFlags) {
-            return new ClassVisitor(Opcodes.ASM9, classVisitor) {
-                @Override
-                public MethodVisitor visitMethod(int access, String name, String descriptor,
-                                                 String signature, String[] exceptions) {
-                    MethodVisitor delegate =
-                            super.visitMethod(access, name, descriptor, signature, exceptions);
-                    return delegate == null || "<clinit>".equals(name)
-                            ? delegate : new ArrayMethodVisitor(delegate);
-                }
-            };
+        MethodVisitor weaving(String name, MethodVisitor delegate) {
+            return "<clinit>".equals(name) ? delegate : new ArrayMethodVisitor(delegate);
         }
     }
 

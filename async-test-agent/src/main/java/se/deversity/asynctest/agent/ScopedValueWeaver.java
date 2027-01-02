@@ -1,17 +1,8 @@
 package se.deversity.asynctest.agent;
 
-import net.bytebuddy.asm.AsmVisitorWrapper;
-import net.bytebuddy.description.field.FieldDescription;
-import net.bytebuddy.description.field.FieldList;
-import net.bytebuddy.description.method.MethodList;
-import net.bytebuddy.description.type.TypeDescription;
-import net.bytebuddy.implementation.Implementation;
-import net.bytebuddy.jar.asm.ClassVisitor;
-import net.bytebuddy.jar.asm.ClassWriter;
 import net.bytebuddy.jar.asm.MethodVisitor;
 import net.bytebuddy.jar.asm.Opcodes;
 import net.bytebuddy.jar.asm.Type;
-import net.bytebuddy.pool.TypePool;
 
 /**
  * Tells the library each time woven code binds or reads a {@code ScopedValue}, so a task handed to
@@ -27,7 +18,7 @@ import net.bytebuddy.pool.TypePool;
  * one argument. Each hook takes exactly what was copied and leaves nothing, and no branch is added,
  * so frames stay valid and only {@code maxStack} grows. The call that follows is the original.
  */
-final class ScopedValueWeaver implements AsmVisitorWrapper {
+final class ScopedValueWeaver extends InstructionWeaver {
 
     /** The internal name of {@code java.lang.ScopedValue}. */
     static final String OWNER = "java/lang/ScopedValue";
@@ -108,47 +99,23 @@ final class ScopedValueWeaver implements AsmVisitorWrapper {
     }
 
     @Override
-    public int mergeWriter(int flags) {
-        return flags | ClassWriter.COMPUTE_MAXS;
-    }
-
-    @Override
-    public int mergeReader(int flags) {
-        return flags;
-    }
-
-    @Override
-    public ClassVisitor wrap(TypeDescription instrumentedType,
-                             ClassVisitor classVisitor,
-                             Implementation.Context implementationContext,
-                             TypePool typePool,
-                             FieldList<FieldDescription.InDefinedShape> fields,
-                             MethodList<?> methods,
-                             int writerFlags,
-                             int readerFlags) {
-        return new ClassVisitor(Opcodes.ASM9, classVisitor) {
+    MethodVisitor weaving(String name, MethodVisitor delegate) {
+        return new MethodVisitor(Opcodes.ASM9, delegate) {
             @Override
-            public MethodVisitor visitMethod(int access, String name, String descriptor,
-                                             String signature, String[] exceptions) {
-                MethodVisitor delegate = super.visitMethod(access, name, descriptor, signature, exceptions);
-                return new MethodVisitor(Opcodes.ASM9, delegate) {
-                    @Override
-                    public void visitMethodInsn(int opcode, String owner, String method, String desc,
-                                                boolean isInterface) {
-                        int shape = shape(opcode, owner, method, desc);
-                        if (shape == READ_ON_TOP) {
-                            super.visitInsn(Opcodes.DUP);
-                        } else if (shape != NONE) {
-                            super.visitInsn(Opcodes.DUP2);
-                            super.visitInsn(Opcodes.POP);
-                        }
-                        if (shape != NONE) {
-                            super.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner,
-                                    shape == BOUND_UNDER_VALUE ? BOUND : READ, HOOK, false);
-                        }
-                        super.visitMethodInsn(opcode, owner, method, desc, isInterface);
-                    }
-                };
+            public void visitMethodInsn(int opcode, String owner, String method, String desc,
+                                        boolean isInterface) {
+                int shape = shape(opcode, owner, method, desc);
+                if (shape == READ_ON_TOP) {
+                    super.visitInsn(Opcodes.DUP);
+                } else if (shape != NONE) {
+                    super.visitInsn(Opcodes.DUP2);
+                    super.visitInsn(Opcodes.POP);
+                }
+                if (shape != NONE) {
+                    super.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner,
+                            shape == BOUND_UNDER_VALUE ? BOUND : READ, HOOK, false);
+                }
+                super.visitMethodInsn(opcode, owner, method, desc, isInterface);
             }
         };
     }
