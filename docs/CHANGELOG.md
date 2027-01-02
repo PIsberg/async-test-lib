@@ -29,6 +29,10 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   `controlledSchedule` printed nothing when its rounds passed, also when a worker had left the schedule, so a pass
   that proved nothing read as a fixed bug. A line now names how often that happened and says to run it again.
 
+- **With `collections=true`, a copy of a shared collection is a read of it** (#2374). One thread adds to a list under a
+  lock, another takes `new ArrayList<>(list)` under none: that race was silent, and so were `List.copyOf(list)`,
+  `new HashMap<>(map)`, and the source of an `addAll` or `putAll`.
+
 ### Changed
 
 - **The README's quick start says what to write after the first test** (#2338): a check over what the workers did, a
@@ -60,6 +64,9 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 - **The value that a `put` or `replace` on a `ConcurrentHashMap`, or a `set` on a `CopyOnWriteArrayList`, gives back
   is ordered after the call that stored it** (#1752). A program that swaps a new object in and goes on with the old one
   was reported.
+- **With the agent and `fields=true`, an object used out of a copy is ordered after the thread that put it into the
+  source** (#2374). `new ArrayList<>(queue)`, `List.copyOf(listeners)` or `new ArrayList<>(map.values())`, over a
+  concurrent container or under the lock a plain one is filled under, and then a use of what it holds, was reported as a race.
 - **A `getAndSetAcquire` or `getAndSetRelease` of a reference through a `VarHandle` orders the side it names** (#2296).
   It ordered nobody, so a correct hand-over made with one was reported.
 - **The README's first example passed on the race it shows** (#2371). It set `failOn = FailOn.CRITICAL` and said that

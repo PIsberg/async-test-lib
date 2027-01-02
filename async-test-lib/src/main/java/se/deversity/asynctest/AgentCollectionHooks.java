@@ -107,7 +107,7 @@ public final class AgentCollectionHooks {
      * confined to the agent-fed path: a caller that records such a collection by hand asked for it
      * and still gets it.
      */
-    private static void record(@Nullable Object receiver, String operation, boolean isWrite) {
+    static void record(@Nullable Object receiver, String operation, boolean isWrite) {
         if (receiver == null) {
             return;
         }
@@ -2142,6 +2142,7 @@ public final class AgentCollectionHooks {
     public static void mapPutAll(Map<Object, Object> receiver, Map<?, ?> entries) {
         ControlledSchedule.point();
         record(receiver, "putAll", true);
+        record(entries, "putAll", false);
         claimsUntracked(receiver);
         NonAtomicConcurrentMapUpdateDetector detector =
                 AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
@@ -2956,6 +2957,7 @@ public final class AgentCollectionHooks {
                                            @Nullable Object monitor) {
         ControlledSchedule.point();
         record(receiver, "addAll", true);
+        record(elements, "addAll", false);
         if (receiver instanceof Queue && Boolean.TRUE.equals(ADDS_ONE_BY_ONE.get(receiver.getClass()))) {
             return addEach(receiver, elements, monitor);
         }

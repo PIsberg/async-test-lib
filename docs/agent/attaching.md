@@ -230,8 +230,9 @@ taken out of the same list or map under the same lock is ordered after everythin
 whichever calls did it: `add`, `addAll`, `set`, `put`, `putAll`, `putIfAbsent`, `compute`, `merge`
 or `replaceAll` on the one side, and `get`, `remove`, `peek`, an iterator, `forEach`, `stream`,
 `toArray`, the value a `put` replaced, or an `addAll` into another collection on the other. A walk of a
-map's `values()` or `entrySet()` counts when the thread took that view last. A copy made by a
-constructor, `new ArrayList<>(pool)`, orders nothing. Under no lock this costs nothing.
+map's `values()` or `entrySet()` counts when the thread took that view last. A copy, `new ArrayList<>(pool)` or
+`List.copyOf(pool)`, takes every object as well ([#2374](https://github.com/PIsberg/async-test-lib/issues/2374)).
+Under no lock this costs nothing.
 
 A busy pool also works ([#1753](https://github.com/PIsberg/async-test-lib/issues/1753)). A lock
 remembers its last four put-backs for each field or container. When an older put-back drops out of
@@ -558,6 +559,10 @@ call to a hook that records and then performs the original operation, so behavio
 `EnumMap.put` has a row of its own, because the class narrows the key to `Enum` and a call compiled
 against `EnumMap` carries a descriptor the `Map.put` row does not match. `get`, `put` and `remove` of
 `com.sun.net.httpserver.Headers` have theirs for the same reason (#2298), and so have its own `add`, `set` and `getFirst` (#2309).
+A copy counts as a read of its source (#2374): a constructor of `java.util` that takes the source alone,
+`new ArrayList<>(shared)`, a `copyOf`, and the source of an `addAll` or `putAll`. So a snapshot of a shared list
+taken under no lock is reported with the writes it races with. A copy through a constructor reference, `ArrayList::new`,
+or through Kotlin's `toList()` is not seen.
 
 The same option rewrites the blocking I/O calls `BLOCKING_IO_UNDER_LOCK` judges (#2185): `Files`
 reads and writes, host-name lookups, `HttpClient.send`, `Socket.connect`, `FileChannel` I/O, JDBC
@@ -1136,7 +1141,7 @@ an element read with `Vector.elementAt`, `firstElement` or `lastElement`, pushed
 read with `peek` or `pop`, read with `getFirst` or `getLast` on a `Deque` or a `List`, with
 `SortedSet.first` or `last` or a `NavigableSet` `floor`, `ceiling`, `lower`, `higher`, `pollFirst`
 or `pollLast`, through `Deque.descendingIterator` or a `listIterator()` in either direction, out
-of `toArray`, or as a `parallelStream()` reaches it, a value read through the `elements()`
+of `toArray`, out of a copy a `java.util` constructor or a `copyOf` made (#2374), or as a `parallelStream()` reaches it, a value read through the `elements()`
 enumeration of a `ConcurrentHashMap` or `Hashtable`, what a `ConcurrentHashMap` `search`,
 `searchValues`, `searchKeys`, `searchEntries`, `reduce`, `reduceValues`, `reduceKeys` or
 `reduceEntries` returns (#1375; the primitive `reduce*To*` forms return no object to receive),

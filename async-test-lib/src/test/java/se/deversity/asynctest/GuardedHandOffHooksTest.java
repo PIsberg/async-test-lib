@@ -90,6 +90,8 @@ class GuardedHandOffHooksTest {
             AgentCollectionHooks.collectionAddAll(copy, list);
             return copy.getFirst();
         });
+        take("new ArrayList(source)", list -> copied(list, new ArrayList<>(list)).get(0));
+        take("List.copyOf(source)", list -> copied(list, List.copyOf(list)).get(0));
         take("List.getFirst", AgentCollectionHooks::listGetFirst);
         take("List.getLast", AgentCollectionHooks::listGetLast);
         take("List.set, the element before", list -> AgentCollectionHooks.listSet(list, 0, "next"));
@@ -167,6 +169,11 @@ class GuardedHandOffHooksTest {
             AgentCollectionHooks.mapPutAll(copy, map);
             return copy.get("k");
         });
+        takeFromMap("new HashMap(source)", map -> copied(map, new HashMap<>(map)).get("k"));
+        takeFromMap("new ArrayList(map.values())", map -> {
+            Collection<Object> values = AgentCollectionHooks.mapValues(map);
+            return copied(values, new ArrayList<>(values)).get(0);
+        });
         takeFromNavigableMap("NavigableMap.firstEntry", AgentCollectionHooks::navigableFirstEntry);
         takeFromNavigableMap("NavigableMap.lastEntry", AgentCollectionHooks::navigableLastEntry);
         takeFromNavigableMap("NavigableMap.floorEntry", map -> AgentCollectionHooks.navigableFloorEntry(map, "k"));
@@ -183,6 +190,13 @@ class GuardedHandOffHooksTest {
         takeFromNavigableSet("NavigableSet.pollLast", AgentCollectionHooks::navigableSetPollLast);
         takeFromMap("Map.get", map -> AgentCollectionHooks.mapGet(map, "k"));
         takeFromMap("Map.remove", map -> AgentCollectionHooks.mapRemove(map, "k"));
+    }
+
+    /** {@return {@code copy}, after what woven code tells the library around the call that made it (#2374)} */
+    private static <C> C copied(Object source, C copy) {
+        AgentCopyHooks.copying(source);
+        AgentCopyHooks.copied(source, copy);
+        return copy;
     }
 
     private static Object heard(Consumer<Consumer<Object>> walk) {

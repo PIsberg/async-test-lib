@@ -1,0 +1,208 @@
+package se.deversity.asynctest.agent;
+
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.Set;
+
+import net.bytebuddy.asm.AsmVisitorWrapper;
+import net.bytebuddy.description.field.FieldDescription;
+import net.bytebuddy.description.field.FieldList;
+import net.bytebuddy.description.method.MethodList;
+import net.bytebuddy.description.type.TypeDescription;
+import net.bytebuddy.implementation.Implementation;
+import net.bytebuddy.jar.asm.ClassVisitor;
+import net.bytebuddy.jar.asm.ClassWriter;
+import net.bytebuddy.jar.asm.Handle;
+import net.bytebuddy.jar.asm.Label;
+import net.bytebuddy.jar.asm.MethodVisitor;
+import net.bytebuddy.jar.asm.Opcodes;
+import net.bytebuddy.jar.asm.Type;
+import net.bytebuddy.pool.TypePool;
+
+/**
+ * Tells the library each time woven code copies a collection or a map: with a constructor of {@code java.util} that
+ * takes the source alone, {@code new ArrayList<>(source)}, or with a {@code copyOf} (#2374). Both read the source in
+ * code no weaver sees.
+ *
+ * <p>Before the call it inserts {@code DUP} and an {@code INVOKESTATIC} of {@code copying(Object)V}. A second copy of
+ * the source goes under what the call takes, {@code DUP_X2} for a constructor, whose two references to the new object
+ * lie there, and {@code DUP} for a {@code copyOf}. After the call, {@code DUP2}, an {@code INVOKESTATIC} of
+ * {@code copied(Object, Object)V}, {@code SWAP} and {@code POP} leave the new collection alone on the stack again. No
+ * branch and no local variable is added, so frames stay valid and only {@code maxStack} grows.
+ *
+ * <p>A constructor gets what follows the call only where the two references are known to be there: its {@code NEW} was
+ * followed by a {@code DUP} at once. A {@code super(source)} has one, {@code this}, and gets the first hook alone.
+ */
+final class CollectionCopyWeaver implements AsmVisitorWrapper {
+
+    /** The class holding the hooks, resolved in the weaving class loader. */
+    static final String HOOKS = "se.deversity.asynctest.AgentCopyHooks";
+
+    private static final String JAVA_UTIL = "java/util/";
+
+    /** What a copying constructor or method takes: its source, and nothing else. */
+    private static final Set<String> SOURCES = Set.of(
+            "(Ljava/util/Collection;)", "(Ljava/util/Map;)", "(Ljava/util/SortedSet;)", "(Ljava/util/SortedMap;)",
+            "(Ljava/util/PriorityQueue;)", "(Ljava/util/EnumMap;)", "(Ljava/util/EnumSet;)");
+
+    private final String hookOwner;
+
+    private CollectionCopyWeaver(String hookOwner) {
+        this.hookOwner = hookOwner;
+    }
+
+    /**
+     * {@return the weaver, calling the hooks on {@code hooks}}
+     *
+     * @param hooks the class holding the hooks, resolved in the weaving class loader; one missing them is a version
+     *              skew between agent and library, refused here rather than woven into a call that would fail inside
+     *              user code
+     */
+    static CollectionCopyWeaver of(Class<?> hooks) {
+        try {
+            hooks.getMethod("copying", Object.class);
+            hooks.getMethod("copied", Object.class, Object.class);
+        } catch (NoSuchMethodException e) {
+            throw new IllegalStateException("no copy hooks on " + hooks.getName()
+                    + "; agent and library versions disagree", e);
+        }
+        return new CollectionCopyWeaver(Type.getInternalName(hooks));
+    }
+
+    @Override
+    public int mergeWriter(int flags) {
+        return flags | ClassWriter.COMPUTE_MAXS;
+    }
+
+    @Override
+    public int mergeReader(int flags) {
+        return flags;
+    }
+
+    @Override
+    public ClassVisitor wrap(TypeDescription instrumentedType,
+                             ClassVisitor classVisitor,
+                             Implementation.Context implementationContext,
+                             TypePool typePool,
+                             FieldList<FieldDescription.InDefinedShape> fields,
+                             MethodList<?> methods,
+                             int writerFlags,
+                             int readerFlags) {
+        return new ClassVisitor(Opcodes.ASM9, classVisitor) {
+            @Override
+            public MethodVisitor visitMethod(int access, String name, String descriptor,
+                                             String signature, String[] exceptions) {
+                MethodVisitor delegate = super.visitMethod(access, name, descriptor, signature, exceptions);
+                // No other thread reads what a static initializer builds, as for its other collection calls.
+                return "<clinit>".equals(name) ? delegate : new CopyVisitor(delegate, hookOwner);
+            }
+        };
+    }
+
+    private static final class CopyVisitor extends MethodVisitor {
+
+        private final String hookOwner;
+
+        /** The {@code new} expressions not yet initialised, innermost first: the type, or "" when no {@code DUP} followed. */
+        private final Deque<String> open = new ArrayDeque<>();
+
+        /** The type of the {@code NEW} that was the instruction before this one, or "". */
+        private String justOpened = "";
+
+        CopyVisitor(MethodVisitor delegate, String hookOwner) {
+            super(Opcodes.ASM9, delegate);
+            this.hookOwner = hookOwner;
+        }
+
+        @Override
+        public void visitTypeInsn(int opcode, String type) {
+            super.visitTypeInsn(opcode, type);
+            if (opcode == Opcodes.NEW) {
+                open.push("");
+                justOpened = type;
+            } else {
+                justOpened = "";
+            }
+        }
+
+        @Override
+        public void visitInsn(int opcode) {
+            super.visitInsn(opcode);
+            if (opcode == Opcodes.DUP && !justOpened.isEmpty()) {
+                open.pop();
+                open.push(justOpened);
+            }
+            justOpened = "";
+        }
+
+        // Every other instruction that can come first in the arguments. ecj leaves the DUP out when nothing uses the new
+        // object, and the DUP of an assignment in the arguments is not that one.
+
+        @Override
+        public void visitVarInsn(int opcode, int varIndex) {
+            justOpened = "";
+            super.visitVarInsn(opcode, varIndex);
+        }
+
+        @Override
+        public void visitFieldInsn(int opcode, String owner, String name, String descriptor) {
+            justOpened = "";
+            super.visitFieldInsn(opcode, owner, name, descriptor);
+        }
+
+        @Override
+        public void visitLdcInsn(Object value) {
+            justOpened = "";
+            super.visitLdcInsn(value);
+        }
+
+        @Override
+        public void visitIntInsn(int opcode, int operand) {
+            justOpened = "";
+            super.visitIntInsn(opcode, operand);
+        }
+
+        @Override
+        public void visitInvokeDynamicInsn(String name, String descriptor, Handle bootstrap, Object... arguments) {
+            justOpened = "";
+            super.visitInvokeDynamicInsn(name, descriptor, bootstrap, arguments);
+        }
+
+        @Override
+        public void visitJumpInsn(int opcode, Label label) {
+            justOpened = "";
+            super.visitJumpInsn(opcode, label);
+        }
+
+        @Override
+        public void visitMethodInsn(int opcode, String owner, String name, String descriptor, boolean isInterface) {
+            justOpened = "";
+            boolean constructor = opcode == Opcodes.INVOKESPECIAL && "<init>".equals(name);
+            // Nothing open: a super(...) or this(...).
+            String opened = constructor && !open.isEmpty() ? open.pop() : "";
+            if (!copies(constructor, opcode, owner, name, descriptor)) {
+                super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
+                return;
+            }
+            super.visitInsn(Opcodes.DUP);
+            super.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, "copying", "(Ljava/lang/Object;)V", false);
+            if (constructor && !opened.equals(owner)) {
+                super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
+                return;
+            }
+            super.visitInsn(constructor ? Opcodes.DUP_X2 : Opcodes.DUP);
+            super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
+            super.visitInsn(Opcodes.DUP2);
+            super.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, "copied", "(Ljava/lang/Object;Ljava/lang/Object;)V", false);
+            super.visitInsn(Opcodes.SWAP);
+            super.visitInsn(Opcodes.POP);
+        }
+    }
+
+    /** {@return whether the call copies its one argument, a collection or a map, into a new one of {@code java.util}} */
+    private static boolean copies(boolean constructor, int opcode, String owner, String name, String descriptor) {
+        return owner.startsWith(JAVA_UTIL)
+                && (constructor || (opcode == Opcodes.INVOKESTATIC && "copyOf".equals(name)))
+                && SOURCES.contains(descriptor.substring(0, descriptor.indexOf(')') + 1));
+    }
+}

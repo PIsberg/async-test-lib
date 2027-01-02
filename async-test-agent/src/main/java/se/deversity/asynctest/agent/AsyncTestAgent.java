@@ -828,6 +828,8 @@ public final class AsyncTestAgent {
             // What a woven constructor call knows and nothing later can read: a LinkedHashMap's
             // order (#807).
             all.add(ConstructionWeaver.of(Class.forName(ConstructionWeaver.HOOKS, false, loader)));
+            // A copy of a collection made inside java.util, by a constructor or a copyOf (#2374).
+            all.add(CollectionCopyWeaver.of(Class.forName(CollectionCopyWeaver.HOOKS, false, loader)));
             // What the bytecode of an InterruptedException handler says it does with the
             // interrupt, which a test seldom delivers for the handler to run.
             all.add(InterruptHandlerWeaver.of(
