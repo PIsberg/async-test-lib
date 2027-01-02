@@ -1,5 +1,7 @@
 package se.deversity.asynctest.diagnostics;
 
+import java.lang.ref.WeakReference;
+
 import org.jspecify.annotations.Nullable;
 import se.deversity.asynctest.diagnostics.HappensBefore.Stamp;
 import se.deversity.asynctest.diagnostics.HappensBefore.ThreadClock;
@@ -60,6 +62,28 @@ final class GuardedHandOffs {
                 HappensBefore.acquireStamp(me, published != null ? published : clock.agedPublishedBy(value, loaded));
             }
         }
+    }
+
+    /** The view of a plain map that a thread took last, and that map; weakly, since the thread outlives both. */
+    record ViewTaken(WeakReference<Object> view, WeakReference<Object> map) {
+    }
+
+    /** {@link HappensBefore#viewTaken}. */
+    static void viewTaken(Object view, Object map) {
+        if (HeldLocks.depth() == 0) {
+            return;
+        }
+        ThreadClock me = HappensBefore.me();
+        ViewTaken last = me.lastView;
+        if (last == null || !last.view().refersTo(view) || !last.map().refersTo(map)) {
+            me.lastView = new ViewTaken(new WeakReference<>(view), new WeakReference<>(map));
+        }
+    }
+
+    /** {@link HappensBefore#mapBehind}. */
+    static @Nullable Object mapBehind(Object container) {
+        ViewTaken last = HappensBefore.me().lastView;
+        return last != null && last.view().refersTo(container) ? last.map().get() : null;
     }
 
     /** Publishes a use as {@code lock} is let go; see {@link HappensBefore#noteGuardedUse}. */

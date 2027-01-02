@@ -111,6 +111,30 @@ class LockGuardedCollectionHandOffWeavingTest {
     }
 
     @Test
+    @DisplayName("a HashMap walked by its values() and filled by computeIfAbsent, both under a lock, hands its object over")
+    void throughTheValuesOfAMap() throws InterruptedException {
+        assertOrdered(pool::useFromTheValuesOfTheMap, pool::useFromTheValuesOfTheMap);
+    }
+
+    @Test
+    @DisplayName("a batch drained out of a list and put back into it with addAll under a lock is handed over")
+    void throughABatch() throws InterruptedException {
+        assertOrdered(pool::useTheDrainedBatch, pool::useTheDrainedBatch);
+    }
+
+    @Test
+    @DisplayName("the value a put into a ConcurrentHashMap replaced is ordered after the put that stored it")
+    void throughAPutThatReplacesIt() throws InterruptedException {
+        assertOrdered(pool::useTheOneThatPutReplaced, pool::useTheOneThatPutReplaced);
+    }
+
+    @Test
+    @DisplayName("an object taken out of a map's values() under no lock keeps its finding")
+    void valuesUnderNoLock() throws InterruptedException {
+        assertReported(2, pool::useFromTheValuesOfTheMap, pool::useFromTheValuesWithoutTheLock);
+    }
+
+    @Test
     @DisplayName("a pool of 16 in an array: an object put back 16 put-backs ago is still handed over")
     void throughABusyArray() throws InterruptedException {
         BusyLockGuardedPoolBean busy = new BusyLockGuardedPoolBean();

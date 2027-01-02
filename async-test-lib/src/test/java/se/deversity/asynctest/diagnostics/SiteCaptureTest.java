@@ -53,7 +53,7 @@ class SiteCaptureTest {
     @Test
     void theClassesTheHooksWereSplitIntoAreSkipped() throws ClassNotFoundException {
         for (String name : List.of("telemetry.NumberSwaps", "telemetry.ReferenceSwaps$ReferenceIn",
-                "telemetry.PublishingUpdates", "LentPipeline$LentSpliterator", "ReceivingIterators$GuardedIterator",
+                "telemetry.PublishingUpdates", "LentPipeline$LentSpliterator", "ReceivingIterators$ReceivingIterator",
                 "FutureTaskRuns", "UnwrappingTaskQueue", "telemetry.FieldEvents", "telemetry.HandOffEvents")) {
             String resolved = Class.forName("se.deversity.asynctest." + name).getName(); // a name that is gone passes for nothing
             assertTrue(SiteCapture.isFrameworkClass(resolved), resolved);

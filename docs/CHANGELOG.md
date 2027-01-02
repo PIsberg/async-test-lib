@@ -52,6 +52,14 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   read with `getAcquire` on a `byteBufferViewVarHandle`, was reported as a race although it is correct. Netty's
   `io_uring` queues and Neo4j's off-heap arrays are of that kind. Two buffers over the same memory outside the heap, a
   `duplicate()` say, still count as two, and a handle of a `MemorySegment` still orders nobody.
+- **With the agent and `fields=true`, an object handed over through a plain collection under one lock is ordered
+  whichever calls did it** (#1752). That held for `add`, `set`, `put` and `putIfAbsent`, and for `get`, `remove` and
+  a list's iterator. A correct pool was reported as a race when it was filled with `addAll`, `putAll`, `compute`,
+  `computeIfAbsent`, `merge` or `replaceAll`, or emptied through `values()`, `forEach`, `stream`, `toArray` or an
+  `addAll` into a batch.
+- **The value that a `put` or `replace` on a `ConcurrentHashMap`, or a `set` on a `CopyOnWriteArrayList`, gives back
+  is ordered after the call that stored it** (#1752). A program that swaps a new object in and goes on with the old one
+  was reported.
 - **A `getAndSetAcquire` or `getAndSetRelease` of a reference through a `VarHandle` orders the side it names** (#2296).
   It ordered nobody, so a correct hand-over made with one was reported.
 - **The README's first example passed on the race it shows** (#2371). It set `failOn = FailOn.CRITICAL` and said that

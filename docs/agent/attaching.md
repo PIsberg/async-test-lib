@@ -225,10 +225,13 @@ the field's, since a helper in another class may run under its caller's lock
 sorting 1,000 elements held in local variables went from 48 to 100 microseconds, and a heap kept in a
 field, whose field calls cost far more, did not change. With `collections=true`, the same goes for a plain list or map, one that orders nothing by
 itself, such as an `ArrayList`, `LinkedList` or `HashMap`
-([#1752](https://github.com/PIsberg/async-test-lib/issues/1752)). An object put in under a lock
-(`add`, `add(int, E)`, `set`, `put`, `putIfAbsent`) and taken out of the same list or map under
-the same lock (`get`, `remove(int)`, `Map.get`, `Map.remove`, or the iterator's `next`) is
-ordered after everything its last owner did. Under no lock this costs nothing.
+([#1752](https://github.com/PIsberg/async-test-lib/issues/1752)). An object put in under a lock and
+taken out of the same list or map under the same lock is ordered after everything its last owner did,
+whichever calls did it: `add`, `addAll`, `set`, `put`, `putAll`, `putIfAbsent`, `compute`, `merge`
+or `replaceAll` on the one side, and `get`, `remove`, `peek`, an iterator, `forEach`, `stream`,
+`toArray`, the value a `put` replaced, or an `addAll` into another collection on the other. A walk of a
+map's `values()` or `entrySet()` counts when the thread took that view last. A copy made by a
+constructor, `new ArrayList<>(pool)`, orders nothing. Under no lock this costs nothing.
 
 A busy pool also works ([#1753](https://github.com/PIsberg/async-test-lib/issues/1753)). A lock
 remembers its last four put-backs for each field or container. When an older put-back drops out of
