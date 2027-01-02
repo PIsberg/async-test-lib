@@ -17,7 +17,7 @@
 [![SpotBugs](https://img.shields.io/badge/SpotBugs-passing-brightgreen)](spotbugs-exclude.xml)
 [![find-sec-bugs](https://img.shields.io/badge/find--sec--bugs-passing-brightgreen)](https://find-sec-bugs.github.io/)
 [![NullAway](https://img.shields.io/badge/NullAway-passing-brightgreen)](https://github.com/uber/NullAway)
-[![ArchUnit](https://img.shields.io/badge/ArchUnit-20_rules_passing-brightgreen)](async-test-lib/src/test/java/se/deversity/asynctest/architecture/ArchitectureTest.java)
+[![ArchUnit](https://img.shields.io/badge/ArchUnit-21_rules_passing-brightgreen)](async-test-lib/src/test/java/se/deversity/asynctest/architecture/ArchitectureTest.java)
 [![Analyzed with codekoll](https://img.shields.io/badge/analyzed%20with-codekoll-brightgreen?logo=java&logoColor=white)](https://github.com/PIsberg/codekoll)
 [![Error Prone](https://img.shields.io/badge/Error_Prone-passing-brightgreen)](https://errorprone.info)
 [![PIT Mutation Testing](https://img.shields.io/badge/PIT_mutation_testing-passing_·_78%25_killed-brightgreen)](https://pitest.org)
