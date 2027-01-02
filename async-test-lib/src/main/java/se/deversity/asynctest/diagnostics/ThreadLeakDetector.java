@@ -80,7 +80,7 @@ public class ThreadLeakDetector implements RoundScoped {
             this.thread = thread;
             this.name = name;
             this.startTime = System.currentTimeMillis();
-            this.creationStack = Thread.currentThread().getStackTrace();
+            this.creationStack = SiteCapture.stackOf(Thread.currentThread());
             this.round = round;
         }
     }

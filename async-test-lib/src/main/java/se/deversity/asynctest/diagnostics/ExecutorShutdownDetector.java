@@ -199,12 +199,14 @@ public class ExecutorShutdownDetector {
             awaitWindDown(state.executor, deadline);
         }
         // What it reports stays held, so a call after the class's @AfterAll asks again (#2080).
-        heldUntilTeardown.removeIf(state -> state.executor.isTerminated());
-        for (ExecutorState state : heldUntilTeardown) {
-            if (!state.executor.isShutdown()) {
+        for (ExecutorState state : List.copyOf(heldUntilTeardown)) {
+            Phase phase = phaseOf(state.executor);
+            if (phase == Phase.TERMINATED || phase == Phase.UNKNOWN) {
+                heldUntilTeardown.remove(state);
+            } else if (phase == Phase.OPEN) {
                 report.add(report.notShutDown, neverShutDown(state)
                         + ", not in the test's teardown either", state.createdAt);
-            } else if (!state.executor.isTerminated()) {
+            } else {
                 report.add(report.stillRunning, String.format(
                     "%s: shut down in teardown but still running when it ended — "
                     + "its tasks outlive the test%s",
@@ -223,12 +225,27 @@ public class ExecutorShutdownDetector {
 
     private static void awaitWindDown(ExecutorService executor, long deadline) {
         long remaining = deadline - System.nanoTime();
-        if (remaining > 0 && executor.isShutdown() && !executor.isTerminated()) {
+        if (remaining > 0 && phaseOf(executor) == Phase.WINDING_DOWN) {
             try {
                 executor.awaitTermination(remaining, TimeUnit.NANOSECONDS);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
+        }
+    }
+
+    /** How far an executor is, as it says itself. */
+    private enum Phase { OPEN, WINDING_DOWN, TERMINATED, UNKNOWN }
+
+    /** {@return how far {@code executor} is, unknown if its own code throws}, which cost every other executor its report (#2367) */
+    private static Phase phaseOf(ExecutorService executor) {
+        try {
+            if (!executor.isShutdown()) {
+                return Phase.OPEN;
+            }
+            return executor.isTerminated() ? Phase.TERMINATED : Phase.WINDING_DOWN;
+        } catch (RuntimeException e) { // NOPMD - one that will not say is not judged
+            return Phase.UNKNOWN;
         }
     }
 
@@ -254,22 +271,24 @@ public class ExecutorShutdownDetector {
             // an awaitTermination that gave up is recorded like one that succeeded and leaves the
             // tasks running. The records still decide for a body that declares calls it does not
             // make, which is how the recording API has always been usable (#568).
-            boolean reallyShutDown = state.executor.isShutdown();
-            if (reallyShutDown && !state.executor.isTerminated()) {
+            Phase phase = phaseOf(state.executor);
+            if (phase == Phase.UNKNOWN) {
+                continue;
+            }
+            if (phase == Phase.WINDING_DOWN) {
                 report.add(report.stillRunning, String.format(
                     "%s: shut down but still running when the test ended — "
                     + "its tasks outlive the test%s",
                     state.name, state.awaitTerminationCalled
                             ? " although awaitTermination() was called, so the wait timed out"
                             : ""), state.createdAt);
-            } else if (state.tasksSubmitted.get() > 0 && !state.shutdownCalled && !reallyShutDown) {
+            } else if (state.tasksSubmitted.get() > 0 && !state.shutdownCalled && phase == Phase.OPEN) {
                 if (holdUntilTeardown) {
                     heldUntilTeardown.add(state);
                 } else {
                     report.add(report.notShutDown, neverShutDown(state), state.createdAt);
                 }
-            } else if (state.shutdownCalled && !state.awaitTerminationCalled
-                    && !state.executor.isTerminated()) {
+            } else if (state.shutdownCalled && !state.awaitTerminationCalled && phase == Phase.OPEN) {
                 report.add(report.noAwaitTermination, String.format(
                     "%s: shutdown() called but awaitTermination() never called — "
                     + "in-flight tasks may be abandoned when the test ends",

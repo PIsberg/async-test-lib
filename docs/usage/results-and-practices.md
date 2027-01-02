@@ -138,6 +138,14 @@ A run that timed out prints the same seed, since no round's seed is printed for 
 already sets `runSeed` does not print it again; when it fails, a line says to put `replaySeed` in its place
 to replay the failed round alone.
 
+A replay that passes is silent when every round ran as its seed has it: the interleaving that failed has run
+and did not fail. When a worker left the schedule in it, a line says so (1.18.0+, #2370), because that pass
+proves nothing yet:
+
+```
+[AsyncTest] No round failed on replaySeed=5528190034417L, but 1 time(s) a worker stopped without reaching a scheduling point (blocked, slept or waited) and left the schedule, so the interleaving that failed may not have run again. Run it once more before taking the failure for fixed.
+```
+
 Keep `invocations` as it was: the line names everything else the seed needs (a depth only when it is not 3). Either line says so when a worker
 left the schedule, or work started beside it, at any time in the run, since the replay may then interleave differently. Without
 `controlledSchedule` a run that completed prints nothing; `runner.config` at DEBUG logs `runSeed=` for

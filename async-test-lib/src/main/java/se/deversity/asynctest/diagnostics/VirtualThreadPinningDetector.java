@@ -228,7 +228,7 @@ public class VirtualThreadPinningDetector {
             return;
         }
 
-        StackTraceElement[] stackTrace = thread.getStackTrace();
+        StackTraceElement[] stackTrace = SiteCapture.stackOf(thread);
         PinningEvent event = new PinningEvent(
             thread.threadId(),
             thread.getName(),

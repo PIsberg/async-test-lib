@@ -11,9 +11,9 @@
     <artifactId>consumer-fixture-quickstart</artifactId>
     <name>Async Test Consumer Fixture (README quick start)</name>
 
-    <!-- The README's quick start, built the way it tells a user to build it. The two plugin blocks
-         below are the README's Maven agent snippet line for line (QuickStartAgentSnippetTest), so
-         the snippet a user copies is the one CI runs. -->
+    <!-- The quick start with the agent wired by hand. The two plugin blocks below are the Maven
+         snippet in docs/agent/attaching.md line for line (QuickStartAgentSnippetTest), so the
+         snippet a user copies is the one CI runs. The README's own is quickstart-plugin. -->
     <dependencies>
         <dependency>
             <groupId>se.deversity.async-test-lib</groupId>

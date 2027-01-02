@@ -485,7 +485,7 @@ public class ReentrantLockDetector {
      * has ended}
      */
     static boolean idleInAPool(Thread thread) {
-        for (StackTraceElement frame : thread.getStackTrace()) {
+        for (StackTraceElement frame : SiteCapture.stackOf(thread)) {
             String cls = frame.getClassName();
             String method = frame.getMethodName();
             if (("java.util.concurrent.ThreadPoolExecutor".equals(cls) && "getTask".equals(method))

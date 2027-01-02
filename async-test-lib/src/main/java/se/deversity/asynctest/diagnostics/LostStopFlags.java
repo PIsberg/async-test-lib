@@ -575,7 +575,7 @@ final class LostStopFlags {
         }
         StackTraceElement[] stack;
         try {
-            stack = thread.getStackTrace();
+            stack = SiteCapture.stackOf(thread);
         } catch (RuntimeException e) { // NOPMD - a stack we may not read decides nothing
             return false;
         }

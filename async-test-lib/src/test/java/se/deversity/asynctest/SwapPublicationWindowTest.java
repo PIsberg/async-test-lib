@@ -696,10 +696,13 @@ class SwapPublicationWindowTest {
     private static long usedHeap() throws InterruptedException {
         Runtime runtime = Runtime.getRuntime();
         long used = Long.MAX_VALUE;
+        Object ours = new Object();
         for (int i = 0; i < 5; i++) {
             System.gc();
             Thread.sleep(20);
-            HappensBefore.release(new Object()); // drops the clocks of the objects that were collected
+            for (int call = 0; call < 5_000; call++) { // each drops the clocks of 256 of the objects that were collected (#2370)
+                HappensBefore.release(ours);
+            }
             used = Math.min(used, runtime.totalMemory() - runtime.freeMemory());
         }
         return used;

@@ -401,7 +401,7 @@ public class CyclicBarrierDetector {
         if (state == Thread.State.NEW || state == Thread.State.TERMINATED) {
             return AwaitState.NOT_IN_AWAIT;
         }
-        StackTraceElement[] frames = thread.getStackTrace();
+        StackTraceElement[] frames = SiteCapture.stackOf(thread);
         for (int i = 0; i < frames.length; i++) {
             StackTraceElement frame = frames[i];
             if ("dowait".equals(frame.getMethodName())

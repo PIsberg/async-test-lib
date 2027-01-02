@@ -95,10 +95,12 @@ then runs nothing. Clojure has no Gradle build here, so it runs under Maven only
 ## `quickstart`: the README's quick start, as a build
 
 Java rather than another language, and here because this aggregator is where CI already builds
-consumers against the fresh artifact under both Maven and Gradle. Its `pom.xml` plugin blocks and
-its `build.gradle.kts` are the README's quick-start agent snippets line for line, and
-`QuickStartAgentSnippetTest` in the library fails when the two drift apart. `CounterTest` is the
-README's `counter++` example. It fails unless the test JVM was started with
+consumers against the fresh artifact under both Maven and Gradle. Its `build.gradle.kts` is the
+README's Gradle agent snippet line for line, its `pom.xml` plugin blocks are the hand-written Maven
+wiring in `docs/agent/attaching.md`, and `QuickStartAgentSnippetTest` in the library fails when a
+snippet and its build drift apart. `CounterTest` is the
+README's `counter++` example, and it checks that the race reaches the severity the README's `failOn`
+names (#2371), which the snippet test holds to the README. It fails unless the test JVM was started with
 `-javaagent:<async-test-agent jar>`, so the runner's runtime fallback, which JEP 451 says a future
 JDK will refuse, cannot pass for it; then it requires the race reported and the same increment
 under a lock left silent. Verified by breaking it: without the surefire `argLine` the test goes red
@@ -108,9 +110,10 @@ on the `-javaagent:` assertion even though the fallback still finds the race.
 
 The same `CounterTest`, with the agent attached by the build plugins (#1045) instead of the
 hand-written snippets: `async-test:prepare-agent` under Maven, beside `jacoco:prepare-agent`, and
-`id("se.deversity.async-test")` under Gradle. Both are published with each release from 1.14.0 on
-([#1099](https://github.com/PIsberg/async-test-lib/issues/1099)), but this fixture never resolves a
-published one: Gradle takes the plugin from `../async-test-gradle-plugin` as an included build
+`id("se.deversity.async-test")` under Gradle. The Maven block is the README's Maven quick start
+(#1100), which `QuickStartAgentSnippetTest` checks. That plugin is on Maven Central from 1.14.0 on
+([#1099](https://github.com/PIsberg/async-test-lib/issues/1099)) and the Gradle one is not on its
+portal yet (#1114), but this fixture never resolves a published one: Gradle takes the plugin from `../async-test-gradle-plugin` as an included build
 (`settings.gradle.kts`), and Maven needs it installed first, on its own, without the
 `versions/pom.xml` it inherits, because the installed pom is the flattened one the release deploys
 and resolving it with no parent in the repository is what proves that. The test fails unless `-javaagent:` names

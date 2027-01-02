@@ -25,14 +25,40 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   offers it, and adds that the thread was in woven code meanwhile. `ControlledSchedule.Summary` has a new
   component, `stranger`.
 
+- **A replay that passes says when it did not replay** (#2370). A run on a pinned `replaySeed` or `runSeed` under
+  `controlledSchedule` printed nothing when its rounds passed, also when a worker had left the schedule, so a pass
+  that proved nothing read as a fixed bug. A line now names how often that happened and says to run it again.
+
+### Changed
+
+- **The README's quick start says what to write after the first test** (#2338): a check over what the workers did, a
+  schedule a seed repeats, or a build gate, each with a link to its example.
+- **The README's Maven quick start attaches the agent with `async-test-maven-plugin`** (#1100), one plugin in
+  place of two and composing with JaCoCo by itself. The wiring by hand moved to `docs/agent/attaching.md`. Gradle's
+  quick start keeps it until the Gradle plugin is on the Plugin Portal (#1114).
+
 ### Fixed
 
+- **The README's first example passed on the race it shows** (#2371). It set `failOn = FailOn.CRITICAL` and said that
+  makes a finding fail the test, but the race is `HIGH`, so the run printed it and was green. It says
+  `FailOn.HIGH` now, in the Maven and the Gradle quick start.
+- **Under `controlledSchedule`, a seed now and then did not replay although the body never blocked** (#2370). After a
+  garbage collection a worker can wait a moment for a lock inside the library's own records, and the schedule took
+  that for a body that had stopped and let the next worker run beside it. With three other threads in woven code,
+  a body that never blocks escaped in 9 of 3,000 rounds on JDK 25 and in 29 on JDK 21, and in none now. Part of it was one worker that
+  dropped the records of every collected object at once, for more than half a second; each call drops a few now.
 - **With the agent, `execute` and `submit` threw on a pool whose own `getQueue()` or
   `getRejectedExecutionHandler()` throws** (#2295). The hooks asked the pool through those methods, so a correct
   pool that keeps its queue from its callers failed inside a run with the exception it meant for them. They read
   what the JDK's pool uses now, and its tasks are followed like any other's. A pool class with a getter of its
   own is left out of `DISCARDED_TASK_FUTURE` and `UNREACHABLE_MAX_POOL_SIZE`, whose judgement rests on the
   answers, and a refusal's `getStackTrace()` is asked only when it is the JDK's.
+- **A `Thread` or a pool with getters of its own no longer makes a detector throw** (#2367). Where a detector or the
+  schedule reads a thread's stack, it asked the thread, and a `Thread` subclass whose `getStackTrace()` throws made the
+  call fail in the body of a correct test. The stack is read from the JVM for such a class now. `VirtualThreadPoolingDetector`
+  leaves a pool alone whose `getThreadFactory()` or `getMaximumPoolSize()` is its own, `ThreadPoolDeadlockDetector`
+  takes a pool that will not say its size for one of unknown size, and one executor whose `isShutdown()` throws no longer
+  costs the others their `ExecutorShutdownDetector` report.
 - **With `collections=true`, a `FutureTask` run through `new FutureTask<>(task, value)` ordered nobody who read it**
   (#2299), since the JDK runs it where nothing is woven, so correct code was reported. It orders its reader now, as one
   run through `Executors.callable(task)` does.

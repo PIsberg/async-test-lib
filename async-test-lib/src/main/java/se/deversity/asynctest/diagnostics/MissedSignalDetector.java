@@ -1179,7 +1179,7 @@ public class MissedSignalDetector implements RoundScoped {
         void taken(int left) {
             if (!takerChecked) {
                 takerChecked = true;
-                if (!runsHere(Thread.currentThread().getStackTrace())) {
+                if (!runsHere(SiteCapture.stackOf(Thread.currentThread()))) {
                     disqualified = true;
                 }
             }

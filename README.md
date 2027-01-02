@@ -17,7 +17,7 @@
 [![SpotBugs](https://img.shields.io/badge/SpotBugs-passing-brightgreen)](spotbugs-exclude.xml)
 [![find-sec-bugs](https://img.shields.io/badge/find--sec--bugs-passing-brightgreen)](https://find-sec-bugs.github.io/)
 [![NullAway](https://img.shields.io/badge/NullAway-passing-brightgreen)](https://github.com/uber/NullAway)
-[![ArchUnit](https://img.shields.io/badge/ArchUnit-20_rules_passing-brightgreen)](async-test-lib/src/test/java/se/deversity/asynctest/architecture/ArchitectureTest.java)
+[![ArchUnit](https://img.shields.io/badge/ArchUnit-21_rules_passing-brightgreen)](async-test-lib/src/test/java/se/deversity/asynctest/architecture/ArchitectureTest.java)
 [![Analyzed with codekoll](https://img.shields.io/badge/analyzed%20with-codekoll-brightgreen?logo=java&logoColor=white)](https://github.com/PIsberg/codekoll)
 [![Error Prone](https://img.shields.io/badge/Error_Prone-passing-brightgreen)](https://errorprone.info)
 [![PIT Mutation Testing](https://img.shields.io/badge/PIT_mutation_testing-passing_·_78%25_killed-brightgreen)](https://pitest.org)
@@ -257,36 +257,34 @@ one sweep exercised eleven new detectors and the whole agent lockset overhaul at
    </dependency>
    ```
 
-   The second artifact is the instrumentation agent. Start the test JVM with it, in
-   `<build><plugins>`: `dependency:properties` puts the agent jar's path in a property, and
-   surefire's `argLine` hands it to `-javaagent:`.
+   The second artifact is the instrumentation agent. One plugin in `<build><plugins>` starts the
+   test JVM with it:
 
-   <!-- quickstart-agent-maven: kept equal to consumer-fixture-langs/quickstart/pom.xml -->
+   <!-- quickstart-agent-maven: kept equal to consumer-fixture-langs/quickstart-plugin/pom.xml -->
    ```xml
    <plugin>
-       <groupId>org.apache.maven.plugins</groupId>
-       <artifactId>maven-dependency-plugin</artifactId>
-       <version>3.11.0</version>
+       <groupId>se.deversity.async-test-lib</groupId>
+       <artifactId>async-test-maven-plugin</artifactId>
+       <version>1.17.0</version>
        <executions>
            <execution>
-               <goals><goal>properties</goal></goals>
+               <goals><goal>prepare-agent</goal></goals>
            </execution>
        </executions>
-   </plugin>
-   <plugin>
-       <groupId>org.apache.maven.plugins</groupId>
-       <artifactId>maven-surefire-plugin</artifactId>
        <configuration>
-           <argLine>-javaagent:${se.deversity.async-test-lib:async-test-agent:jar}=fields=true,collections=true,includes=com.example</argLine>
+           <includes>com.example</includes>
        </configuration>
    </plugin>
    ```
 
    Replace `com.example` with your own package prefix: the agent weaves only classes whose
-   name starts with it. If JaCoCo or another plugin also sets `argLine`, start the line with
-   `@{argLine} ` so both agents load. CI builds this exact snippet in
-   [`consumer-fixture-langs/quickstart`](consumer-fixture-langs/quickstart) and fails if it
-   stops attaching the agent or stops finding the example's race.
+   name starts with it. The plugin adds to the `argLine` property as JaCoCo's does, so both
+   agents load. If your surefire configuration has an `<argLine>` of its own, start that line
+   with `@{argLine} `, or it replaces what the plugins set. CI builds this exact snippet in
+   [`consumer-fixture-langs/quickstart-plugin`](consumer-fixture-langs/quickstart-plugin) and
+   fails if it stops attaching the agent or stops finding the example's race. A build that
+   cannot add the plugin can
+   [pass `-javaagent:` by hand](docs/agent/attaching.md#the-same-by-hand-in-maven).
 
 2. **Write your first stress test**:
    ```java
@@ -299,20 +297,20 @@ one sweep exercised eleven new detectors and the whole agent lockset overhaul at
        private int counter = 0;
 
        @AsyncTest(threads = 10, invocations = 100, detectAll = true,
-                  failOn = FailOn.CRITICAL)
+                  failOn = FailOn.HIGH)
        void counter_mustBeThreadSafe() {
            counter++;  // compound read-modify-write: not atomic
        }
    }
    ```
 
-   The package matters: the agent weaves only classes under step 1's `includes=` prefix, and
+   The package matters: the agent weaves only classes under step 1's `includes` prefix, and
    a test in the default package is woven by nothing and reports nothing. Keep the two in
    step when you move the test into your own package.
 
-   `failOn = FailOn.CRITICAL` makes a finding fail the test. The default is
-   `FailOn.NONE`, which prints findings and lets the test pass — useful when adding
-   `@AsyncTest` to an existing suite, surprising as a first experience.
+   `failOn = FailOn.HIGH` makes a finding of severity `HIGH` or `CRITICAL` fail the test, and
+   this race is `HIGH`. The default is `FailOn.NONE`, which prints findings and lets the test
+   pass: useful when adding `@AsyncTest` to an existing suite, surprising as a first experience.
 
 3. **Run your tests**:
    ```bash
@@ -326,7 +324,7 @@ one sweep exercised eleven new detectors and the whole agent lockset overhaul at
      with no method call between them, so only instrumented bytecode shows it. **Without
      the agent this example passes and reports nothing.** Woven code runs slower: a body
      making 200,000 synchronized calls took 3.4 s instead of 1.1 s.
-   - **Skipped the plugin blocks?** With `async-test-agent` on the test classpath but not on
+   - **Skipped the plugin?** With `async-test-agent` on the test classpath but not on
      the command line, the runner loads it into the running JVM before the first round
      instead, and logs `runner.agent.attached source=classpath`. That works on JDK 21 to 26,
      but the JVM prints a four-line `WARNING` about it, and JEP 451 says a future JDK will
@@ -379,7 +377,7 @@ one sweep exercised eleven new detectors and the whole agent lockset overhaul at
        private int counter = 0;
 
        @AsyncTest(threads = 10, invocations = 100, detectAll = true,
-                  failOn = FailOn.CRITICAL)
+                  failOn = FailOn.HIGH)
        void counter_mustBeThreadSafe() {
            counter++;  // compound read-modify-write: not atomic
        }
@@ -387,8 +385,9 @@ one sweep exercised eleven new detectors and the whole agent lockset overhaul at
    ```
 
    The package must sit under step 1's `includes=` prefix: a test in the default package is
-   woven by nothing and reports nothing. `failOn = FailOn.CRITICAL` makes a finding fail the
-   test; the default `FailOn.NONE` prints findings and passes.
+   woven by nothing and reports nothing. `failOn = FailOn.HIGH` makes a finding of severity
+   `HIGH` or `CRITICAL` fail the test, and this race is `HIGH`; the default `FailOn.NONE`
+   prints findings and passes.
 
 3. **Run your tests**:
    ```bash
@@ -403,6 +402,15 @@ one sweep exercised eleven new detectors and the whole agent lockset overhaul at
    Deadlock detection needs no agent; it reads the JVM's own thread state.
 
 </details>
+
+**What to write next.** The detectors are one part of it: in 81 of the 94 defects above that have a pinned test, an
+assertion or a ready-made check caught the bug while `@AsyncTest` supplied the threads.
+
+| To find out | Write | How |
+|---|---|---|
+| Whether an operation keeps its promise: one winner, nothing run twice, no update lost | An assertion, or a check over what all workers did: `RunOutcomes`, `OperationHistory` with a `SequentialSpec` | [Count what the workers did](#make-the-workers-meet-mid-body-and-count-what-they-did), [ready-made specs](docs/ASYNC_ASSERT.md#ready-made-specs-1151) |
+| Which interleaving breaks it, and to run that one again | `@AsyncTest(controlledSchedule = true)`: a failure prints the annotation that replays it | [Reproduce a flaky failure](#reproduce-a-flaky-failure) |
+| Whether a change brings in a defect, in a build that fails on certain findings only | `@AsyncTest(preset = Preset.CI_GATE, failOn = FailOn.HIGH)`. It leaves out the two race detectors, `counter++` above included, since they can be wrong about locking they cannot see | [Presets](docs/usage/configuration-options.md#presets), [adopting a gate](docs/CI_INTEGRATION.md#recommended-starting-point) |
 
 **Using a coding agent?** [`skills/async-test-lib`](skills/async-test-lib/SKILL.md) is an
 [Agent Skill](https://agentskills.io) that tells it how to set the library up, write a test and read the
@@ -890,15 +898,16 @@ examples/                Self-contained example projects, each demonstrating a
                          concurrency defect against the release its pom pins.
 intellij-plugin/         IDE tool window that renders the JSON report.
 async-test-gradle-plugin/
-async-test-maven-plugin/ Build plugins that attach the agent at startup in one block,
-                         published with each release from 1.14.0 on (#1099).
+async-test-maven-plugin/ Build plugins that attach the agent at startup in one block;
+                         the Maven one is on Maven Central from 1.14.0 on (#1099).
 tools/                   Release and licensing utilities, and the demo.
 skills/                  The skill that tells a coding agent how to use the library.
 docs/                    All documentation, routed from docs/INDEX.md.
 ```
 
 Only the first three are Maven reactor modules; they and the Maven plugin are what
-publishes to Maven Central, and the Gradle plugin goes to the Gradle Plugin Portal.
+publishes to Maven Central. The Gradle plugin is meant for the Gradle Plugin Portal and is
+not there yet (#1114).
 The fixture, corpus, load-test and example projects consume the
 library the way a user would, which is what makes their results evidence; the
 rest is documentation and tooling around them.

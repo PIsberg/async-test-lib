@@ -1,5 +1,6 @@
 package se.deversity.asynctest.diagnostics;
 
+import java.lang.ref.ReferenceQueue;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -1675,5 +1676,25 @@ class HappensBeforeTest {
             stop.set(true);
             failing.join();
         }
+    }
+
+    /** One worker that dropped every collected key at once stood still for half a second (#2370). */
+    @Test
+    @DisplayName("one call drops a bounded number of collected keys, and the calls after it drop the rest")
+    void collectedKeysAreDroppedSomeAtATime() {
+        ReferenceQueue<Object> collected = new ReferenceQueue<>();
+        Map<IdentityKey.Weak, String> clocks = new HashMap<>();
+        int keys = 2 * HappensBefore.DROPPED_PER_CALL + 1;
+        for (int i = 0; i < keys; i++) {
+            IdentityKey.Weak key = new IdentityKey.Weak(new Object(), collected);
+            clocks.put(key, "clock " + i);
+            key.enqueue();
+        }
+        HappensBefore.dropCollected(collected, clocks);
+        assertEquals(keys - HappensBefore.DROPPED_PER_CALL, clocks.size());
+        HappensBefore.dropCollected(collected, clocks);
+        HappensBefore.dropCollected(collected, clocks);
+        assertEquals(Map.of(), clocks);
+        HappensBefore.dropCollected(collected, clocks);
     }
 }

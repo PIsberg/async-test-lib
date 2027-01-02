@@ -94,13 +94,15 @@ public final class VirtualThreadPoolingDetector extends AbstractInstanceDetector
     /**
      * Register an executor for inspection. Only {@link ThreadPoolExecutor} subclasses carry a
      * probe-able factory and a pool to misuse; other executor types are ignored (per-task
-     * executors have nothing to pool, custom pools are caught by the reuse signal).
+     * executors have nothing to pool, custom pools are caught by the reuse signal). So is a pool whose
+     * class overrides {@code getThreadFactory()} or {@code getMaximumPoolSize()}, which may throw (#2367).
      *
      * @param executor the executor the test uses (null-safe)
      * @param name     human-readable label for triage (may be {@code null})
      */
     public void registerExecutor(ExecutorService executor, String name) {
-        if (!(executor instanceof ThreadPoolExecutor pool)) {
+        if (!(executor instanceof ThreadPoolExecutor pool) || !ThreadPools.answersAsTheJdk(pool, "getThreadFactory")
+                || !ThreadPools.answersAsTheJdk(pool, "getMaximumPoolSize")) {
             return;
         }
         if (trackedState(executor) != null) {

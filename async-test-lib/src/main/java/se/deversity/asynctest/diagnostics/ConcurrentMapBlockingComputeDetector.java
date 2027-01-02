@@ -246,7 +246,7 @@ public final class ConcurrentMapBlockingComputeDetector
     /** Counts the wait of {@code thread} in its function, if it is one to enter what the calling thread holds. */
     @SuppressWarnings("ReferenceEquality") // this very monitor
     private void blockedBehind(Thread thread, Computation now, Object monitor) {
-        StackTraceElement[] trace = thread.getStackTrace();
+        StackTraceElement[] trace = SiteCapture.stackOf(thread);
         String method = lockingMethodIn(trace);
         if (method == null) {
             return;

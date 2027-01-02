@@ -1,6 +1,7 @@
 package se.deversity.asynctest.runner;
 
 import org.jspecify.annotations.Nullable;
+import se.deversity.asynctest.diagnostics.SiteCapture;
 
 import java.io.InterruptedIOException;
 import java.nio.channels.ClosedByInterruptException;
@@ -213,7 +214,7 @@ final class InterruptInjection {
         /** {@return where {@code thread} waits in code of the test's, or {@code null}} */
         private @Nullable String waitingAt(Thread thread) {
             Thread.State s = thread.getState();
-            return s == Thread.State.WAITING || s == Thread.State.TIMED_WAITING ? bodyWait(thread.getStackTrace()) : null;
+            return s == Thread.State.WAITING || s == Thread.State.TIMED_WAITING ? bodyWait(SiteCapture.stackOf(thread)) : null;
         }
 
         private boolean fire(Thread thread, String where, @Nullable RunningTask task) {

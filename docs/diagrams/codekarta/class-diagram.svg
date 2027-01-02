@@ -148,8 +148,8 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 <text class="edge-label" data-source="AsyncTestContext" data-target="LockOrderValidator" data-type="HAS" x="5095.8" y="5542.8" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">lockOrderValidator</text>
 <path class="edge-line" data-source="AsyncTestContext" data-target="SynchronizerMonitor" data-type="HAS" d="M4458.0 945.7 Q5077.8 3555.2 5772.0 6146.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
 <text class="edge-label" data-source="AsyncTestContext" data-target="SynchronizerMonitor" data-type="HAS" x="5096.4" y="3544.5" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">synchronizerMonitor</text>
-<path class="edge-line" data-source="AsyncTestContext" data-target="ThreadPoolMonitor" data-type="HAS" d="M4458.0 945.7 Q5077.7 3734.7 5772.0 6506.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
-<text class="edge-label" data-source="AsyncTestContext" data-target="ThreadPoolMonitor" data-type="HAS" x="5096.3" y="3724.2" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">threadPoolMonitor</text>
+<path class="edge-line" data-source="AsyncTestContext" data-target="ThreadPoolMonitor" data-type="HAS" d="M4458.0 945.7 Q5077.6 3734.7 5772.0 6506.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
+<text class="edge-label" data-source="AsyncTestContext" data-target="ThreadPoolMonitor" data-type="HAS" x="5096.3" y="3724.3" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">threadPoolMonitor</text>
 <path class="edge-line" data-source="AsyncTestContext" data-target="MemoryOrderingMonitor" data-type="HAS" d="M4548.0 805.7 Q4992.1 493.6 5392.0 126.5" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
 <text class="edge-label" data-source="AsyncTestContext" data-target="MemoryOrderingMonitor" data-type="HAS" x="4981.1" y="473.8" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">memoryOrderingMonitor</text>
 <path class="edge-line" data-source="AsyncTestContext" data-target="PipelineMonitor" data-type="HAS" d="M4548.0 805.7 Q5089.4 495.9 5592.0 126.5" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
@@ -1284,7 +1284,7 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 <text class="edge-label" data-source="ThreadLocalRandomMisuseDetector" data-target="AbstractInstanceDetector" data-type="EXTENDS" x="6362.1" y="5525.8" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">extends</text>
 <path class="edge-line" data-source="ThreadPoolDeadlockDetector" data-target="AbstractInstanceDetector" data-type="EXTENDS" d="M5772.0 6416.0 Q6377.1 5586.4 6922.0 4716.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-hollow-374151)"/>
 <text class="edge-label" data-source="ThreadPoolDeadlockDetector" data-target="AbstractInstanceDetector" data-type="EXTENDS" x="6362.1" y="5570.2" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">extends</text>
-<path class="edge-line" data-source="ThreadPoolMonitor" data-target="AbstractInstanceDetector" data-type="EXTENDS" d="M5772.0 6506.0 Q6377.6 5630.6 6922.0 4716.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-hollow-374151)"/>
+<path class="edge-line" data-source="ThreadPoolMonitor" data-target="AbstractInstanceDetector" data-type="EXTENDS" d="M5772.0 6506.0 Q6377.7 5630.7 6922.0 4716.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-hollow-374151)"/>
 <text class="edge-label" data-source="ThreadPoolMonitor" data-target="AbstractInstanceDetector" data-type="EXTENDS" x="6362.3" y="5614.8" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">extends</text>
 <path class="edge-line" data-source="ThreadStarvationDetector" data-target="AbstractInstanceDetector" data-type="EXTENDS" d="M5772.0 6686.0 Q6378.5 5719.4 6922.0 4716.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-hollow-374151)"/>
 <text class="edge-label" data-source="ThreadStarvationDetector" data-target="AbstractInstanceDetector" data-type="EXTENDS" x="6362.8" y="5704.2" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">extends</text>
@@ -1601,7 +1601,7 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="3776.0" y="216.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">superThreadInterrupt(Threa…</text>
   <text x="3776.0" y="231.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">taskSet(FutureTask&lt;?&gt;, Obj…</text>
   <text x="3776.0" y="246.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">taskSetException(FutureTas…</text>
-  <text x="3776.0" y="261.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+1 more)</text>
+  <text x="3776.0" y="261.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+2 more)</text>
 </g>
 <g id="AgentGcHooks">
   <title>AgentGcHooks [CLASS]</title>
@@ -2028,20 +2028,19 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 </g>
 <g id="ThreadPoolMonitor">
   <title>ThreadPoolMonitor [CLASS]</title>
-  <rect class="node-rect" x="5682.0" y="6506.0" width="180.0" height="220.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <rect class="node-rect" x="5682.0" y="6506.0" width="180.0" height="205.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
   <text class="node-label" x="5772.0" y="6528.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">ThreadPoolMonitor</text>
   <line x1="5682.0" y1="6550.0" x2="5862.0" y2="6550.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
   <text x="5690.0" y="6563.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">LONG_TASK_THRESHOLD_MS: lo…</text>
-  <text x="5690.0" y="6578.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">TRACED_BY_THE_JDK: ClassVa…</text>
-  <text x="5690.0" y="6593.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">enabled: boolean</text>
-  <line x1="5682.0" y1="6607.0" x2="5862.0" y2="6607.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="5690.0" y="6620.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">registerPool(Object, Strin…</text>
-  <text x="5690.0" y="6635.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordTaskSubmitted(Object…</text>
-  <text x="5690.0" y="6650.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordTaskStarted(Object):…</text>
-  <text x="5690.0" y="6665.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordTaskCompleted(Object…</text>
-  <text x="5690.0" y="6680.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordTaskRejected(Object,…</text>
-  <text x="5690.0" y="6695.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordRejectedExecution(Ob…</text>
-  <text x="5690.0" y="6710.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+5 more)</text>
+  <text x="5690.0" y="6578.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">enabled: boolean</text>
+  <line x1="5682.0" y1="6592.0" x2="5862.0" y2="6592.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="5690.0" y="6605.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">registerPool(Object, Strin…</text>
+  <text x="5690.0" y="6620.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordTaskSubmitted(Object…</text>
+  <text x="5690.0" y="6635.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordTaskStarted(Object):…</text>
+  <text x="5690.0" y="6650.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordTaskCompleted(Object…</text>
+  <text x="5690.0" y="6665.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordTaskRejected(Object,…</text>
+  <text x="5690.0" y="6680.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordRejectedExecution(Ob…</text>
+  <text x="5690.0" y="6695.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+5 more)</text>
 </g>
 <g id="MemoryOrderingMonitor">
   <title>MemoryOrderingMonitor [CLASS]</title>
@@ -2928,7 +2927,7 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="6840.0" y="8135.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordAwaitTerminationCall…</text>
   <text x="6840.0" y="8150.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">holdUnclosedUntilTeardown(…</text>
   <text x="6840.0" y="8165.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">analyzeAfterTeardown(): Ex…</text>
-  <text x="6840.0" y="8180.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+3 more)</text>
+  <text x="6840.0" y="8180.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+4 more)</text>
 </g>
 <g id="MutableMapKeyDetector">
   <title>MutableMapKeyDetector [CLASS]</title>
@@ -5545,7 +5544,7 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="5690.0" y="12139.0" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">CLOCKS: ThreadLocal&lt;Thread…</text>
   <text x="5690.0" y="12154.0" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">THREADS: WeakInstances&lt;Thr…</text>
   <text x="5690.0" y="12169.0" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">FORKS: WeakInstances&lt;Stamp&gt;</text>
-  <text x="5690.0" y="12184.0" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+5 more)</text>
+  <text x="5690.0" y="12184.0" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+6 more)</text>
   <line x1="5682.0" y1="12197.5" x2="5862.0" y2="12197.5" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
   <text x="5690.0" y="12211.0" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">me(): ThreadClock</text>
   <text x="5690.0" y="12226.0" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">release(Object): void</text>
@@ -5553,7 +5552,7 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="5690.0" y="12256.0" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">releaseVolatile(Object, St…</text>
   <text x="5690.0" y="12271.0" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">releaseVolatile(Object, St…</text>
   <text x="5690.0" y="12286.0" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">releaseAttempted(Object, S…</text>
-  <text x="5690.0" y="12301.0" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+81 more)</text>
+  <text x="5690.0" y="12301.0" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+82 more)</text>
 </g>
 <g id="HeldLocks">
   <title>HeldLocks [CLASS]</title>
@@ -6078,15 +6077,15 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="10400.0" y="216.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">FRAMEWORK_SUFFIXES: String</text>
   <text x="10400.0" y="231.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">AGENT_HOOKS_PREFIX: String</text>
   <text x="10400.0" y="246.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">AGENT_HOOKS_SUFFIX: String</text>
-  <text x="10400.0" y="261.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+5 more)</text>
+  <text x="10400.0" y="261.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+6 more)</text>
   <line x1="10392.0" y1="275.0" x2="10572.0" y2="275.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
   <text x="10400.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">capture(): Optional&lt;Site&gt;</text>
   <text x="10400.0" y="303.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">isUserFrame(StackFrame): b…</text>
-  <text x="10400.0" y="318.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">userFrames(StackTraceEleme…</text>
-  <text x="10400.0" y="333.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">firstUserFrame(StackTraceE…</text>
-  <text x="10400.0" y="348.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">isFrameworkClass(String): …</text>
-  <text x="10400.0" y="363.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">isWovenHook(String): boole…</text>
-  <text x="10400.0" y="378.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+6 more)</text>
+  <text x="10400.0" y="318.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">isTracedByTheJdk(Class&lt;?&gt;)…</text>
+  <text x="10400.0" y="333.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">stackOf(Thread): StackTrac…</text>
+  <text x="10400.0" y="348.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">userFrames(StackTraceEleme…</text>
+  <text x="10400.0" y="363.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">firstUserFrame(StackTraceE…</text>
+  <text x="10400.0" y="378.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+8 more)</text>
 </g>
 <g id="SwappedValues">
   <title>SwappedValues [CLASS]</title>
@@ -6151,14 +6150,15 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 </g>
 <g id="ThreadPools">
   <title>ThreadPools [CLASS]</title>
-  <rect class="node-rect" x="11192.0" y="114.0" width="180.0" height="130.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <rect class="node-rect" x="11192.0" y="114.0" width="180.0" height="145.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
   <text class="node-label" x="11282.0" y="136.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">ThreadPools</text>
   <line x1="11192.0" y1="158.0" x2="11372.0" y2="158.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
   <text x="11200.0" y="171.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">ASKED: List&lt;String&gt;</text>
   <text x="11200.0" y="186.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">THE_JDKS: ClassValue&lt;Boole…</text>
   <line x1="11192.0" y1="200.0" x2="11372.0" y2="200.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
   <text x="11200.0" y="213.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">worksAsTheJdkDocuments(Thr…</text>
-  <text x="11200.0" y="228.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">isUnbounded(BlockingQueue&lt;…</text>
+  <text x="11200.0" y="228.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">answersAsTheJdk(ThreadPool…</text>
+  <text x="11200.0" y="243.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">isUnbounded(BlockingQueue&lt;…</text>
 </g>
 <g id="TrustedPools">
   <title>TrustedPools [CLASS]</title>
@@ -6924,7 +6924,7 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="1504.0" y="513.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">slowerCodeHint(AsyncTestCo…</text>
   <text x="1504.0" y="528.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">cleanRunModeHint(Set&lt;Strin…</text>
   <text x="1504.0" y="543.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">announceAgentArguments(): …</text>
-  <text x="1504.0" y="558.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+25 more)</text>
+  <text x="1504.0" y="558.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+27 more)</text>
 </g>
 <g id="SerialBodies">
   <title>SerialBodies [CLASS]</title>
@@ -7091,7 +7091,7 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="3152.0" y="705.2" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">open(int, long, int, Objec…</text>
   <text x="3152.0" y="720.2" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">workStarting(Object): void</text>
   <text x="3152.0" y="735.2" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">countLeftOver(): void</text>
-  <text x="3152.0" y="750.2" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+72 more)</text>
+  <text x="3152.0" y="750.2" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+74 more)</text>
 </g>
 <g id="Turns">
   <title>Turns [CLASS]</title>

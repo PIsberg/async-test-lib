@@ -55,7 +55,7 @@ public class UnboundedQueueDetector extends AbstractInstanceDetector<UnboundedQu
         QueueState(String name, int capacity) {
             this.name = name;
             this.capacity = capacity;
-            this.creationStack = Thread.currentThread().getStackTrace();
+            this.creationStack = SiteCapture.stackOf(Thread.currentThread());
         }
     }
 

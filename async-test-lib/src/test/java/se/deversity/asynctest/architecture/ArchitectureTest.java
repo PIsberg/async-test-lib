@@ -6,6 +6,7 @@ import com.tngtech.archunit.lang.ArchRule;
 import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.library.dependencies.SliceAssignment;
 import com.tngtech.archunit.library.dependencies.SliceIdentifier;
+import se.deversity.asynctest.diagnostics.SiteCapture;
 
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes;
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
@@ -322,4 +323,12 @@ class ArchitectureTest {
                     .that().resideOutsideOfPackage("se.deversity.asynctest.analysis..")
                     .should().dependOnClassesThat().resideInAnyPackage("org.objectweb.asm..")
                     .because("asm belongs to the analysis artifact, not the core one");
+
+    /** A thread may be of the program's own class, and then its {@code getStackTrace()} may be too (#2367). */
+    @ArchTest
+    static final ArchRule only_site_capture_asks_a_thread_for_its_stack =
+            noClasses()
+                    .that().doNotHaveFullyQualifiedName(SiteCapture.class.getName())
+                    .should().callMethod(Thread.class, "getStackTrace")
+                    .because("SiteCapture.stackOf runs no code of the program's: one that throws made a hook throw");
 }
