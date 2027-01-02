@@ -1,6 +1,8 @@
 package com.example.agentfixture;
 
 import java.util.Collection;
+import java.util.HashMap;
+import java.util.Map;
 
 /**
  * Iterates collections it is handed, recording nothing. Woven with {@code collections=true}, the
@@ -34,5 +36,19 @@ public class SynchronizedIterationBean {
         synchronized (lock) {
             return iterate(collection);
         }
+    }
+
+    /**
+     * Walks the entries of {@code map}, and copies it, holding no lock.
+     *
+     * @param map the map to read
+     * @return how many entries the walk and the copy had
+     */
+    public int walkAndCopy(Map<?, ?> map) {
+        int count = 0;
+        for (Map.Entry<?, ?> ignored : map.entrySet()) {
+            count++;
+        }
+        return count + new HashMap<>(map).size();
     }
 }

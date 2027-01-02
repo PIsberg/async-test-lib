@@ -74,6 +74,8 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   concurrent container or under the lock a plain one is filled under, and then a use of what it holds, was reported as a race.
 - **A `getAndSetAcquire` or `getAndSetRelease` of a reference through a `VarHandle` orders the side it names** (#2296).
   It ordered nobody, so a correct hand-over made with one was reported.
+- **`SYNCHRONIZED_COLLECTION_ITERATION` no longer reports a walk of a `Properties`** (#2379). Its views are built
+  as a synchronized wrapper's are, but since JDK 9 their iterators are safe beside a writer, and its javadoc says so.
 - **The README's first example passed on the race it shows** (#2371). It set `failOn = FailOn.CRITICAL` and said that
   makes a finding fail the test, but the race is `HIGH`, so the run printed it and was green. It says
   `FailOn.HIGH` now, in the Maven and the Gradle quick start.

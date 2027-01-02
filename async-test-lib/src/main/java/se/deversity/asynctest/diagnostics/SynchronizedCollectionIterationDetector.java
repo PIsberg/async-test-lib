@@ -9,6 +9,7 @@ import java.util.ConcurrentModificationException;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Properties;
 import java.util.Set;
 import org.jspecify.annotations.Nullable;
 import java.util.concurrent.ConcurrentHashMap;
@@ -194,7 +195,8 @@ public class SynchronizedCollectionIterationDetector extends AbstractInstanceDet
      * read (#996), so a set or a view the run did not see being made is judged against its real
      * lock too. Without that opening a synchronized list is judged against itself, and a
      * synchronized set or collection is not judged, because it may be a map's view and judging it
-     * against its own monitor would report the documented {@code synchronized (map)} idiom.
+     * against its own monitor would report the documented {@code synchronized (map)} idiom. The views
+     * of a {@code Properties} are of the same classes and need no lock, so they are not judged.
      *
      * @param collection the wrapper being iterated
      * @param thread     the iterating thread
@@ -223,6 +225,9 @@ public class SynchronizedCollectionIterationDetector extends AbstractInstanceDet
             }
             monitor = collection;
             label = "SynchronizedList";
+        }
+        if (monitor instanceof Properties) {
+            return; // its views are weakly consistent, and its javadoc asks for no lock (#2379)
         }
         WrapperInfo state = seeded(stateFor(collection, null, label), collection);
         if (monitor != collection && state.monitorState == null) { // NOPMD CompareObjectsWithEquals - another object, not an unequal one
