@@ -7,6 +7,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.LockSupport;
 
 import org.jspecify.annotations.Nullable;
 
@@ -27,6 +28,9 @@ final class TelemetryDrain {
 
     /** How long {@link #flush()} waits for the drain thread before giving up on it. */
     private static final long FLUSH_TIMEOUT_SECONDS = 1L;
+
+    /** How long a flush waits for the slots that are claimed and not written yet: less, so that it settles all the same. */
+    private static final long UNWRITTEN_TIMEOUT_NANOS = TimeUnit.MILLISECONDS.toNanos(500);
 
     static final TelemetryEventBuffer BUFFER = new TelemetryEventBuffer(BUFFER_CAPACITY);
 
@@ -128,11 +132,12 @@ final class TelemetryDrain {
         // Nothing published since the last settled flush was drained and settled, and nothing
         // since: the drain thread has nothing to do, and asking it costs a round trip to another
         // thread, 0.2 to 0.3 ms a round with the agent off on Windows (#2054).
-        if (BUFFER.publishedCount() == settledThrough) {
+        long published = BUFFER.publishedCount();
+        if (published == settledThrough) {
             return;
         }
         try {
-            executor.submit(TelemetryDrain::drainAndSettle).get(FLUSH_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            executor.submit(() -> drainAndSettle(published)).get(FLUSH_TIMEOUT_SECONDS, TimeUnit.SECONDS);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } catch (ExecutionException | TimeoutException | RejectedExecutionException ignored) { // NOPMD EmptyCatchBlock — best-effort flush, same rule as drainOnce below
@@ -176,9 +181,18 @@ final class TelemetryDrain {
      * drain thread as every callback method runs (#740). Only a requested flush settles: the
      * periodic drain runs while producers are still running, and settling there would close a
      * speculation whose validation had not been published yet.
+     *
+     * @param published how many events had been published when the flush was asked for
      */
-    private static void drainAndSettle() {
-        drainOnce();
+    private static void drainAndSettle(long published) {
+        boolean drained = drainOnce();
+        // A slot that a thread has claimed and not written ends a drain, and what others published after it stays behind. That
+        // thread is between two instructions, so it is only a matter of its getting the processor again (#2384).
+        long since = System.nanoTime();
+        while (drained && BUFFER.drainedCount() < published && System.nanoTime() - since < UNWRITTEN_TIMEOUT_NANOS) {
+            LockSupport.parkNanos(20_000L);
+            drained = drainOnce();
+        }
         TelemetryEventBuffer.DrainCallback cb = drainCallback;
         if (cb == null) {
             return;
@@ -233,9 +247,11 @@ final class TelemetryDrain {
         }
     };
 
-    private static void drainOnce() {
+    /** {@return whether the callback took each event it was given} */
+    private static boolean drainOnce() {
         try {
             BUFFER.drain(CURRENT);
+            return true;
         } catch (RuntimeException | StackOverflowError ignored) { // NOPMD EmptyCatchBlock — best-effort drain must survive a misbehaving callback
             // scheduleAtFixedRate cancels all future executions if the task throws;
             // telemetry is best-effort, so swallow and keep the periodic drainer alive.
@@ -243,6 +259,7 @@ final class TelemetryDrain {
             // .ifIssue): callbacks feed detector code that accumulates user-driven state,
             // and one blown stack must not kill the drain for the rest of the JVM —
             // undrained events would then stall every instrumented thread at the buffer.
+            return false;
         }
     }
 }

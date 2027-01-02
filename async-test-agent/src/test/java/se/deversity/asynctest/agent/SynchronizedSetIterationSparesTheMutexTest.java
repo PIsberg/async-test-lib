@@ -13,7 +13,10 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
+import java.util.Properties;
 import java.util.Set;
+import java.util.SortedMap;
+import java.util.TreeMap;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -34,6 +37,14 @@ class SynchronizedSetIterationSparesTheMutexTest {
             Collections.synchronizedMap(new HashMap<>(Map.of("a", "1", "b", "2")));
     /** Taken here, unwoven, so the run never sees the view come out of the map. */
     private static final Set<String> MAP_KEYS = MAP.keySet();
+    private static final Properties PROPERTIES = new Properties();
+    private static final SortedMap<String, String> SORTED =
+            Collections.synchronizedSortedMap(new TreeMap<>(Map.of("a", "1", "b", "2")));
+    private static final SortedMap<String, String> PART = SORTED.headMap("b");
+
+    static {
+        PROPERTIES.setProperty("a", "1");
+    }
 
     @BeforeAll
     static void attachWithCollectionWeaving() {
@@ -61,11 +72,23 @@ class SynchronizedSetIterationSparesTheMutexTest {
         BEAN.iterateHolding(MAP, MAP_KEYS);
     }
 
+    /** Weakly consistent views, which is what {@code Properties} documents since JDK 9 (#2379). */
+    @AsyncTest(threads = 2, invocations = 2, includes = DetectorType.SYNCHRONIZED_COLLECTION_ITERATION)
+    void walksPropertiesUnderNoLock() {
+        BEAN.walkAndCopy(PROPERTIES);
+    }
+
+    /** The lock of a part of a synchronized map is the map's, as the javadoc of {@code synchronizedSortedMap} shows it (#2380). */
+    @AsyncTest(threads = 2, invocations = 2, includes = DetectorType.SYNCHRONIZED_COLLECTION_ITERATION)
+    void walksAPartOfAMapHoldingTheMap() {
+        BEAN.walkAndCopyHolding(SORTED, PART);
+    }
+
     @AfterAll
     static void nothingIsReported() {
         try {
             assertTrue(findings.violationsFrom("SynchronizedCollectionIteration").isEmpty(),
-                    "both iterations hold the monitor the wrapper locks on: "
+                    "each holds the monitor the wrapper locks on, or needs none: "
                             + findings.violations());
         } finally {
             findings.close();

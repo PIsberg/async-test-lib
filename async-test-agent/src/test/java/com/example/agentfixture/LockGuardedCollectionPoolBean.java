@@ -6,6 +6,7 @@ import java.util.Iterator;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
 
@@ -28,6 +29,7 @@ public class LockGuardedCollectionPoolBean {
     private final List<Item> list = new ArrayList<>(List.of(new Item()));
     private final LinkedList<Item> linked = new LinkedList<>(List.of(new Item()));
     private final Map<String, Item> map = new HashMap<>(Map.of("only", new Item()));
+    private final Map<String, Item> concurrent = new ConcurrentHashMap<>(Map.of("only", new Item()));
 
     /** {@return the uses} {@code remove(int)} and {@code add(int, E)} under the lock. */
     public int useFromTheList() {
@@ -133,6 +135,63 @@ public class LockGuardedCollectionPoolBean {
             lock.unlock();
         }
         return uses;
+    }
+
+    /** {@return the uses} Taken as the first of {@code values()}, as an LRU cache evicts, and put back by {@code computeIfAbsent}. */
+    public int useFromTheValuesOfTheMap() {
+        Item item;
+        lock.lock();
+        try {
+            Iterator<Item> it = map.values().iterator();
+            item = it.next();
+            it.remove();
+        } finally {
+            lock.unlock();
+        }
+        int uses = ++item.uses;
+        lock.lock();
+        try {
+            map.computeIfAbsent("only", key -> item);
+        } finally {
+            lock.unlock();
+        }
+        return uses;
+    }
+
+    /** {@return the uses} Everything drained into a batch under the lock, and put back with {@code addAll}. */
+    public int useTheDrainedBatch() {
+        List<Item> batch = new ArrayList<>();
+        lock.lock();
+        try {
+            batch.addAll(list);
+            list.clear();
+        } finally {
+            lock.unlock();
+        }
+        int uses = 0;
+        for (Item item : batch) {
+            uses = ++item.uses;
+        }
+        lock.lock();
+        try {
+            list.addAll(batch);
+        } finally {
+            lock.unlock();
+        }
+        return uses;
+    }
+
+    /** {@return the uses} Swapped out of a {@code ConcurrentHashMap} by the {@code put} of the next one, under no lock. */
+    public int useTheOneThatPutReplaced() {
+        Item item = concurrent.put("only", new Item());
+        int uses = ++item.uses;
+        concurrent.put("only", item);
+        return uses;
+    }
+
+    /** {@return the uses} Broken: taken out of {@code values()} under no lock. */
+    public int useFromTheValuesWithoutTheLock() {
+        return ++map.values().iterator().next().uses;
     }
 
     /** {@return the uses} Broken: takes the object under a lock the last owner never held. */

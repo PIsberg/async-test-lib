@@ -651,6 +651,11 @@ final class SubstitutingMethodVisitor extends MethodVisitor {
                 bootstrapMethodHandle, redirected);
     }
 
+    /** {@return whether this is a method reference that is made to name a hook} */
+    boolean redirects(Handle bootstrap, Object[] arguments) {
+        return methodReferenceTarget(bootstrap, arguments) != null;
+    }
+
     /**
      * {@return the table entry a method reference in this {@code invokedynamic} names, or {@code null}}
      *

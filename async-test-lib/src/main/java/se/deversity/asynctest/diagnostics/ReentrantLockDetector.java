@@ -6,6 +6,7 @@ import java.time.Instant;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
@@ -341,7 +342,7 @@ public class ReentrantLockDetector {
         Map<ReentrantLock, String> held = IdentityMap.inOrder();
         Map<ReentrantLock, String> stillWorking = IdentityMap.inOrder();
         List<String> unjudgedHolds = new ArrayList<>();
-        Set<Thread> platformThreads = null;
+        List<Thread> platformThreads = null;
         for (ReentrantLock lock : known) {
             if (!lock.isLocked() || lock.isHeldByCurrentThread() || leftToLeakReporter(lock)) {
                 continue;
@@ -367,7 +368,7 @@ public class ReentrantLockDetector {
                 continue;
             }
             if (platformThreads == null) {
-                platformThreads = Thread.getAllStackTraces().keySet();
+                platformThreads = SiteCapture.livePlatformThreads();
             }
             Observed seen = observed.get(lock);
             Thread recorded = seen != null ? seen.holder.get() : null;
@@ -420,7 +421,7 @@ public class ReentrantLockDetector {
      *                        included, searched the same way; empty when none did
      */
     static @Nullable HolderState holderState(String holderName, @Nullable Thread recorded,
-                                             Set<Thread> platformThreads, Set<Thread> recordedThreads) {
+                                             List<Thread> platformThreads, Set<Thread> recordedThreads) {
         if (recorded == null || holderName.isEmpty() || !holderName.equals(recorded.getName())
                 || anotherLiveThreadIsNamed(holderName, recorded, platformThreads)
                 || anotherLiveThreadIsNamed(holderName, recorded, recordedThreads)) {
@@ -450,9 +451,11 @@ public class ReentrantLockDetector {
     }
 
     /** {@return whether a live thread among {@code threads} other than {@code recorded} is also named {@code name}} */
-    private static boolean anotherLiveThreadIsNamed(String name, Thread recorded, Set<Thread> threads) {
+    @SuppressWarnings("ReferenceEquality") // the recorded thread itself, not one that equals it
+    private static boolean anotherLiveThreadIsNamed(String name, Thread recorded, Collection<Thread> threads) {
         for (Thread thread : threads) {
-            if (!thread.equals(recorded) && thread.isAlive() && name.equals(thread.getName())) {
+            if (thread != recorded && thread.isAlive() // NOPMD CompareObjectsWithEquals - identity
+                    && name.equals(thread.getName())) {
                 return true;
             }
         }

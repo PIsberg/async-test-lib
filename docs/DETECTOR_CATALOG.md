@@ -555,21 +555,20 @@ key again after the invalidation stay silent. A removal that did find an entry, 
 refresh under way, is not told from an eviction and is missed.
 
 An entry that a `clear` may throw away unseen is reported as well (#2013). A thread walks a map through
-`values()`, `entrySet()`, `keySet()` or `forEach`, another thread puts a new entry in, and the first
-thread clears the map. If the walk was there to close, flush or count each entry, the late one is gone
+`values()`, `entrySet()`, `keySet()` or `forEach`, or copies it with `new HashMap<>(map)`, another thread puts a
+new entry in, and the first thread clears the map. If the walk was there to close, flush or count each entry, the late one is gone
 without it. Quarkus ArC 4.0.1 destroys its shared contexts in this order, and a bean created meanwhile
 loses its `@PreDestroy`. A new entry is a `put` that found nothing, a `putIfAbsent` that stored, a
 `computeIfAbsent`, `compute` or `merge` that added one, or one of the first 256 keys of a `putAll` on a
 `ConcurrentHashMap` or `ConcurrentSkipListMap` that the map lacked, called after the walk began and returned before the clear, and not
-removed since. A walk begins when the view is taken and again when woven code iterates it. It is over
+removed since. A walk begins when the view is taken and again when woven code iterates or copies it. It is over
 once its thread stores in the map with `put`, `putIfAbsent` or a compute form, looks up a key that is not
 there, asks for `size()` or calls `contains` on the view. A lookup that finds its key does not end it, so
 `for (k : map.keySet()) map.get(k).close()` is a walk, and a late entry the walking thread looked up counts
 as seen; `remove`, `isEmpty` and `replace` do not end it either. The hooks cannot see what the walk was
 for, so the finding is a `MEDIUM` prompt, one per place that clears, naming the maps, the keys and both
-threads. The false positives to expect are a walk that only listed the map before an unrelated `clear`, a
-copy made under a lock of a view taken before it, and a `ConcurrentHashMap` iterator that still reached
-the late entry, since the hooks do not see what an iterator hands out. An entry taken out where no hook
+threads. The false positives to expect are a walk that only listed the map before an unrelated `clear`, and a
+`ConcurrentHashMap` iterator that still reached the late entry, since the hooks do not see what an iterator hands out. An entry taken out where no hook
 names its key (an iterator's or a view's `remove`, `pollFirstEntry`) is told from a lost one in a
 `ConcurrentHashMap`, `HashMap`, `LinkedHashMap` and `ConcurrentSkipListMap`, not in other maps. Missed are an entry the walking thread itself
 puts in, from a callback in the loop, which also ends the walk; one added with `putAll` to any other map;
@@ -786,11 +785,13 @@ its monitor, so an unregistered `BLOCKED` one could be blocked on any monitor; a
 waiter of no run has no run to report to; and none of these was met on a real subject.
 
 `SynchronizedCollectionIterationDetector` hears the woven `iterator()`, the call a for-each loop
-compiles to, and `stream()`. A `Collections.synchronized*` wrapper takes its monitor inside each
+compiles to, `stream()`, and a copy that walks its source, such as `new HashMap<>(syncMap)` or
+`new HashSet<>(syncList)` (#2378); `new ArrayList<>(syncList)` calls `toArray`, which the wrapper locks.
+A `Collections.synchronized*` wrapper takes its monitor inside each
 call and releases it before the next, and its javadoc requires the caller to hold it across an
 iteration. The hook asks `Thread.holdsLock` of the monitor the wrapper really uses: a synchronized
 list's own, and for a `keySet`, `values` or `entrySet` view the map's, which the woven call that
-returned the view records. Any other wrapper, a set or a view the run did not see being made
+returned the view records; for a view of a `subMap`, `headMap` or `tailMap` that is the whole map's (#2380). Any other wrapper, a set or a view the run did not see being made
 included, is judged against its private `mutex`, the monitor its methods really lock: the agent
 opens `java.util` to the library under collection weaving so it can be read (#996), and
 `JdkSynchronizedWrapperShapeCanaryTest` fails the build on a JDK that moves the field. Without that
@@ -802,7 +803,8 @@ adding or any other woven call on it (#1608). A private copy one thread fills an
 Typesafe Config does with every `System.getProperties()` snapshot, has no one to race with. A
 thread that used the wrapper or its map before the detector tracked it is remembered too, for the
 first two such threads of up to 4,096 objects (#1632); a wrapper a test declares with
-`recordWrapperCreated` is reported as before.
+`recordWrapperCreated` is reported as before. The views of a `Properties` are of the wrappers' classes too and
+are not judged: since JDK 9 its iterators are weakly consistent, as its javadoc says (#2379).
 
 `SystemPropertyMutationDetector` hears the woven `System.setProperty` and `clearProperty`, and the
 two JVM defaults no detector covered before: `Locale.setDefault`, recorded under the key

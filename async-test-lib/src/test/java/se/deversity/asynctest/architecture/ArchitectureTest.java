@@ -324,11 +324,16 @@ class ArchitectureTest {
                     .should().dependOnClassesThat().resideInAnyPackage("org.objectweb.asm..")
                     .because("asm belongs to the analysis artifact, not the core one");
 
-    /** A thread may be of the program's own class, and then its {@code getStackTrace()} may be too (#2367). */
+    /**
+     * A thread may be of the program's own class, and then its {@code getStackTrace()} may be too (#2367), and its
+     * {@code hashCode()}, which {@code getAllStackTraces()} calls to put it in a map (#2383).
+     */
     @ArchTest
     static final ArchRule only_site_capture_asks_a_thread_for_its_stack =
             noClasses()
                     .that().doNotHaveFullyQualifiedName(SiteCapture.class.getName())
                     .should().callMethod(Thread.class, "getStackTrace")
-                    .because("SiteCapture.stackOf runs no code of the program's: one that throws made a hook throw");
+                    .orShould().callMethod(Thread.class, "getAllStackTraces")
+                    .because("SiteCapture.stackOf and livePlatformThreads run no code of the program's: one that throws made a hook "
+                            + "throw, and one that waited kept the report of a hang from ever being made");
 }

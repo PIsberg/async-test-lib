@@ -29,6 +29,18 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   `controlledSchedule` printed nothing when its rounds passed, also when a worker had left the schedule, so a pass
   that proved nothing read as a fixed bug. A line now names how often that happened and says to run it again.
 
+- **With `collections=true`, a copy of a shared collection is a read of it** (#2374). One thread adds to a list under a
+  lock, another takes `new ArrayList<>(list)` under none: that race was silent, and so were `List.copyOf(list)`,
+  `new HashMap<>(map)`, and the source of an `addAll` or `putAll`.
+- **So is a copy made with Kotlin's `toList()`, `toSet()`, `toMap()` and their kin** (#2375), **and one made through a
+  method reference**, `ArrayList::new` or `List::copyOf` (#2376).
+- **An entry lost between a snapshot of a map and the `clear` after it is reported when the snapshot is a copy of the
+  map itself** (#2013): `Map<K, V> batch = new HashMap<>(map); map.clear();` beside a `put`. It was for `map.values()`.
+- **`SYNCHRONIZED_COLLECTION_ITERATION` reports a copy that walks a synchronized wrapper without its lock** (#2378).
+  `new HashMap<>(syncMap)`, `new HashSet<>(syncList)` and `Set.copyOf(syncList)` go through the wrapper's iterator,
+  which it does not lock: beside a writer at least 9 in 10 of them threw `ConcurrentModificationException`.
+  `new ArrayList<>(syncList)` and `List.copyOf(syncList)` call `toArray`, which it does, and stay silent.
+
 ### Changed
 
 - **The README's quick start says what to write after the first test** (#2338): a check over what the workers did, a
@@ -39,6 +51,17 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Fixed
 
+- **The agent can no longer hang the JVM through a `hashCode()` of your own threads** (#2382). Byte Buddy notes which thread
+  is weaving a class in a map of threads, so it called `hashCode()` on a thread of a class of yours in a lock that every
+  thread takes as it loads a class. Two threads then waited for each other for good, seen once on CI as a build that
+  stood still for 49 minutes. A `hashCode()` that throws left the class that was loading unwoven, and so did a thread that equals one
+  that was weaving. The agent now tells threads apart by their id.
+- **The report of a hang does not run your threads' `hashCode()`** (#2383). Four detectors asked `Thread.getAllStackTraces()`,
+  which puts every live thread in a map. One whose `hashCode()` throws cost `StaticInitDeadlockDetector` its look at the live
+  threads, and one that waits kept the report of a timed-out run from ever being made.
+- **With the agent, a run is no longer judged before all that it recorded has arrived** (#2384). A thread stopped by the
+  scheduler in the middle of recording an access held back what other threads recorded after it, and a race among those
+  went unreported.
 - **With the agent, the tasks of a scheduler of your own class are followed** (#2294). A task given to a
   `ScheduledThreadPoolExecutor` was part of the run only when the scheduler was of exactly that class. With a subclass a
   race between its tasks was missed, by `execute`, `submit` and every `schedule` form, and a correct program that read a
@@ -52,8 +75,26 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   read with `getAcquire` on a `byteBufferViewVarHandle`, was reported as a race although it is correct. Netty's
   `io_uring` queues and Neo4j's off-heap arrays are of that kind. Two buffers over the same memory outside the heap, a
   `duplicate()` say, still count as two, and a handle of a `MemorySegment` still orders nobody.
+- **With the agent and `fields=true`, an object handed over through a plain collection under one lock is ordered
+  whichever calls did it** (#1752). That held for `add`, `set`, `put` and `putIfAbsent`, and for `get`, `remove` and
+  a list's iterator. A correct pool was reported as a race when it was filled with `addAll`, `putAll`, `compute`,
+  `computeIfAbsent`, `merge` or `replaceAll`, or emptied through `values()`, `forEach`, `stream`, `toArray` or an
+  `addAll` into a batch.
+- **The value that a `put` or `replace` on a `ConcurrentHashMap`, or a `set` on a `CopyOnWriteArrayList`, gives back
+  is ordered after the call that stored it** (#1752). A program that swaps a new object in and goes on with the old one
+  was reported.
+- **With the agent and `fields=true`, an object used out of a copy is ordered after the thread that put it into the
+  source** (#2374). `new ArrayList<>(queue)`, `List.copyOf(listeners)` or `new ArrayList<>(map.values())`, over a
+  concurrent container or under the lock a plain one is filled under, and then a use of what it holds, was reported as a race.
 - **A `getAndSetAcquire` or `getAndSetRelease` of a reference through a `VarHandle` orders the side it names** (#2296).
   It ordered nobody, so a correct hand-over made with one was reported.
+- **`SYNCHRONIZED_COLLECTION_ITERATION` no longer reports a walk of a `Properties`** (#2379). Its views are built
+  as a synchronized wrapper's are, but since JDK 9 their iterators are safe beside a writer, and its javadoc says so.
+- **Nor a walk of a part of a `synchronizedSortedMap` made under the lock of the map** (#2380), which is how the
+  javadoc of `Collections.synchronizedSortedMap` says to walk a `subMap`, `headMap` or `tailMap`.
+- **With `collections=true`, a call through a method reference kept in a constant is seen** (#2381), such as
+  `static final BiConsumer<List<String>, String> ADD = List::add`. The agent skipped the static initializer that
+  makes it, so four threads adding through it to one `ArrayList` under no lock drew nothing.
 - **The README's first example passed on the race it shows** (#2371). It set `failOn = FailOn.CRITICAL` and said that
   makes a finding fail the test, but the race is `HIGH`, so the run printed it and was green. It says
   `FailOn.HIGH` now, in the Maven and the Gradle quick start.

@@ -1,17 +1,8 @@
 package se.deversity.asynctest.agent;
 
-import net.bytebuddy.asm.AsmVisitorWrapper;
-import net.bytebuddy.description.field.FieldDescription;
-import net.bytebuddy.description.field.FieldList;
-import net.bytebuddy.description.method.MethodList;
-import net.bytebuddy.description.type.TypeDescription;
-import net.bytebuddy.implementation.Implementation;
-import net.bytebuddy.jar.asm.ClassVisitor;
-import net.bytebuddy.jar.asm.ClassWriter;
 import net.bytebuddy.jar.asm.MethodVisitor;
 import net.bytebuddy.jar.asm.Opcodes;
 import net.bytebuddy.jar.asm.Type;
-import net.bytebuddy.pool.TypePool;
 
 /**
  * Hands the receiver of each {@code close()} call to the library before the call, so a lock its
@@ -30,7 +21,7 @@ import net.bytebuddy.pool.TypePool;
  * <p>The same hook records the close of a JDK file, zip, deflater or inflater for the close-race
  * feed, since a call typed {@code Closeable} matches no row of that table (#2206).
  */
-final class LockOwnerCloseWeaver implements AsmVisitorWrapper {
+final class LockOwnerCloseWeaver extends InstructionWeaver {
 
     /** The hook a {@code close()} call's receiver is handed to. */
     static final String HOOK = "lockOwnerClosing";
@@ -74,43 +65,19 @@ final class LockOwnerCloseWeaver implements AsmVisitorWrapper {
     }
 
     @Override
-    public int mergeWriter(int flags) {
-        return flags | ClassWriter.COMPUTE_MAXS;
-    }
-
-    @Override
-    public int mergeReader(int flags) {
-        return flags;
-    }
-
-    @Override
-    public ClassVisitor wrap(TypeDescription instrumentedType,
-                             ClassVisitor classVisitor,
-                             Implementation.Context implementationContext,
-                             TypePool typePool,
-                             FieldList<FieldDescription.InDefinedShape> fields,
-                             MethodList<?> methods,
-                             int writerFlags,
-                             int readerFlags) {
-        return new ClassVisitor(Opcodes.ASM9, classVisitor) {
+    MethodVisitor weaving(String name, MethodVisitor delegate) {
+        return new MethodVisitor(Opcodes.ASM9, delegate) {
             @Override
-            public MethodVisitor visitMethod(int access, String name, String descriptor,
-                                             String signature, String[] exceptions) {
-                return new MethodVisitor(Opcodes.ASM9,
-                        super.visitMethod(access, name, descriptor, signature, exceptions)) {
-                    @Override
-                    public void visitMethodInsn(int opcode, String owner, String called,
-                                                String calledDescriptor, boolean isInterface) {
-                        if ((opcode == Opcodes.INVOKEVIRTUAL || opcode == Opcodes.INVOKEINTERFACE)
-                                && "close".equals(called) && "()V".equals(calledDescriptor)
-                                && mayOwnALock(owner)) {
-                            super.visitInsn(Opcodes.DUP);
-                            super.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, HOOK,
-                                    HOOK_DESCRIPTOR, false);
-                        }
-                        super.visitMethodInsn(opcode, owner, called, calledDescriptor, isInterface);
-                    }
-                };
+            public void visitMethodInsn(int opcode, String owner, String called,
+                                        String calledDescriptor, boolean isInterface) {
+                if ((opcode == Opcodes.INVOKEVIRTUAL || opcode == Opcodes.INVOKEINTERFACE)
+                        && "close".equals(called) && "()V".equals(calledDescriptor)
+                        && mayOwnALock(owner)) {
+                    super.visitInsn(Opcodes.DUP);
+                    super.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, HOOK,
+                            HOOK_DESCRIPTOR, false);
+                }
+                super.visitMethodInsn(opcode, owner, called, calledDescriptor, isInterface);
             }
         };
     }

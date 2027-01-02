@@ -225,10 +225,14 @@ the field's, since a helper in another class may run under its caller's lock
 sorting 1,000 elements held in local variables went from 48 to 100 microseconds, and a heap kept in a
 field, whose field calls cost far more, did not change. With `collections=true`, the same goes for a plain list or map, one that orders nothing by
 itself, such as an `ArrayList`, `LinkedList` or `HashMap`
-([#1752](https://github.com/PIsberg/async-test-lib/issues/1752)). An object put in under a lock
-(`add`, `add(int, E)`, `set`, `put`, `putIfAbsent`) and taken out of the same list or map under
-the same lock (`get`, `remove(int)`, `Map.get`, `Map.remove`, or the iterator's `next`) is
-ordered after everything its last owner did. Under no lock this costs nothing.
+([#1752](https://github.com/PIsberg/async-test-lib/issues/1752)). An object put in under a lock and
+taken out of the same list or map under the same lock is ordered after everything its last owner did,
+whichever calls did it: `add`, `addAll`, `set`, `put`, `putAll`, `putIfAbsent`, `compute`, `merge`
+or `replaceAll` on the one side, and `get`, `remove`, `peek`, an iterator, `forEach`, `stream`,
+`toArray`, the value a `put` replaced, or an `addAll` into another collection on the other. A walk of a
+map's `values()` or `entrySet()` counts when the thread took that view last. A copy, `new ArrayList<>(pool)` or
+`List.copyOf(pool)`, takes every object as well ([#2374](https://github.com/PIsberg/async-test-lib/issues/2374)).
+Under no lock this costs nothing.
 
 A busy pool also works ([#1753](https://github.com/PIsberg/async-test-lib/issues/1753)). A lock
 remembers its last four put-backs for each field or container. When an older put-back drops out of
@@ -555,6 +559,11 @@ call to a hook that records and then performs the original operation, so behavio
 `EnumMap.put` has a row of its own, because the class narrows the key to `Enum` and a call compiled
 against `EnumMap` carries a descriptor the `Map.put` row does not match. `get`, `put` and `remove` of
 `com.sun.net.httpserver.Headers` have theirs for the same reason (#2298), and so have its own `add`, `set` and `getFirst` (#2309).
+A copy counts as a read of its source (#2374): a constructor of `java.util` that takes the source alone,
+`new ArrayList<>(shared)`, a `copyOf`, and the source of an `addAll` or `putAll`. So are Kotlin's `toList`,
+`toMutableList`, `toSet`, `toMutableSet`, `toHashSet`, `sorted`, `reversed`, `distinct`, `toMap`, `toMutableMap` and
+`toSortedMap` (#2375), and a copy made through a method reference, `ArrayList::new` or `List::copyOf` (#2376). So a
+snapshot of a shared list taken under no lock is reported with the writes it races with.
 
 The same option rewrites the blocking I/O calls `BLOCKING_IO_UNDER_LOCK` judges (#2185): `Files`
 reads and writes, host-name lookups, `HttpClient.send`, `Socket.connect`, `FileChannel` I/O, JDBC
@@ -577,7 +586,11 @@ SLF4J's `MDC.get`, `put`, `putCloseable`, `remove`, `clear` and `setContextMap`,
 A static initializer's collection calls are not rewritten, as its field accesses are not under
 `fields=true`. The JVM runs it once, under the class's initialization lock, and no other thread
 reads what it builds until it has returned, so a table it fills cannot race with the reads that
-follow.
+follow. A method reference it stores in a static field, `static final BiConsumer<List<String>, String>
+ADD = List::add`, is the exception, since it is called later by any thread (#2381). Two such are still
+not seen: one that captures its receiver (`ADD = SHARED::add`), and one put into a field through
+something else (`Map.of("add", List::add)`). Nor is one of a class that was initialized before the agent
+attached, which keeps the reference it made; an agent given at startup has no such class.
 
 The same goes for a private helper that only the static initializer calls, directly or through
 other such helpers, like FreeMarker's `putBI` (#1616). The agent reads the class first to find
@@ -637,7 +650,7 @@ same thread's `size()` with no keyed call between, which bounds the map, nor the
 key since, or let the map compute it, is silent.
 
 Reported on any `Map` as well is an entry a `clear` may throw away unseen (#2013): a thread takes `values()`, `entrySet()` or
-`keySet()` of a map, or walks it with `forEach`, another thread adds an entry (`put`, `putIfAbsent`,
+`keySet()` of a map, walks it with `forEach`, or copies it with `new HashMap<>(map)`, another thread adds an entry (`put`, `putIfAbsent`,
 `computeIfAbsent`, `compute`, `merge`, or `putAll` on a concurrent map of the JDK), and the first thread
 clears the map without having stored, looked up a missing key or asked the size in between.
 
@@ -1133,7 +1146,7 @@ an element read with `Vector.elementAt`, `firstElement` or `lastElement`, pushed
 read with `peek` or `pop`, read with `getFirst` or `getLast` on a `Deque` or a `List`, with
 `SortedSet.first` or `last` or a `NavigableSet` `floor`, `ceiling`, `lower`, `higher`, `pollFirst`
 or `pollLast`, through `Deque.descendingIterator` or a `listIterator()` in either direction, out
-of `toArray`, or as a `parallelStream()` reaches it, a value read through the `elements()`
+of `toArray`, out of a copy a `java.util` constructor or a `copyOf` made (#2374), or as a `parallelStream()` reaches it, a value read through the `elements()`
 enumeration of a `ConcurrentHashMap` or `Hashtable`, what a `ConcurrentHashMap` `search`,
 `searchValues`, `searchKeys`, `searchEntries`, `reduce`, `reduceValues`, `reduceKeys` or
 `reduceEntries` returns (#1375; the primitive `reduce*To*` forms return no object to receive),

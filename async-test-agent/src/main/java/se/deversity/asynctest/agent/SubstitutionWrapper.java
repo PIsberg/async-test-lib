@@ -103,9 +103,8 @@ record SubstitutionWrapper(List<Target> targets, boolean sparesTypeInitializer,
                 // fills cannot race with the reads that follow. A private method only the
                 // initializer reaches runs inside it the same way, so it is spared too
                 // (FreeMarker's putBI, #1616); any other method it calls is substituted.
-                if (delegate == null
-                        || (sparesTypeInitializer && ("<clinit>".equals(name)
-                                || initializerHelpers.contains(name + descriptor)))) {
+                // What the initializer keeps a reference to is called after it, though (#2381).
+                if (delegate == null || (sparesTypeInitializer && initializerHelpers.contains(name + descriptor))) {
                     return delegate;
                 }
                 // A bridge calls the method that overrides the wider one with narrower types.
@@ -114,11 +113,13 @@ record SubstitutionWrapper(List<Target> targets, boolean sparesTypeInitializer,
                 if ((access & Opcodes.ACC_BRIDGE) != 0) {
                     return delegate;
                 }
-                return new SubstitutingMethodVisitor(delegate, targets, typePool, assignable,
+                SubstitutingMethodVisitor substituting = new SubstitutingMethodVisitor(delegate, targets, typePool, assignable,
                         access, name, descriptor, instrumentedType.getInternalName(),
                         Collections.emptySet(), null)
                         .withUncheckedPolls(pollVerdicts.getOrDefault(name + descriptor, List.of()))
                         .from(sourceFile);
+                return sparesTypeInitializer && "<clinit>".equals(name)
+                        ? new KeptReferences(delegate, substituting, substituting::redirects) : substituting;
             }
         };
     }

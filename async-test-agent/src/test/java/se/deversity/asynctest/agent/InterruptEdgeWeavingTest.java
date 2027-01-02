@@ -104,7 +104,10 @@ class InterruptEdgeWeavingTest {
                 }
                 for (Supplier<ExecutorService> pools : POOLS.subList(1, 2 + forkJoinPools)) {
                     if (reported(pools, finds, by, true).isEmpty()) {
-                        wrong.add(by + " found by " + finds + " hides the update after it");
+                        // What was not drained was not judged: this failed once on CI, and did not say where (#2385).
+                        long left = TelemetryRegistry.buffer().publishedCount() - TelemetryRegistry.buffer().drainedCount();
+                        wrong.add(by + " found by " + finds + " hides the update after it, on pool " + POOLS.indexOf(pools)
+                                + ", with " + left + " events not drained");
                     }
                 }
             }

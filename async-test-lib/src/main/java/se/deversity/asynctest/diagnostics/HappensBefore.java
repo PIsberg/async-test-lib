@@ -994,6 +994,32 @@ public final class HappensBefore {
     }
 
     /**
+     * Remembers, while the calling thread holds a lock, that it took {@code view}, the keys, values or entries, of a plain
+     * map. A walk of the view is a walk of the map, and its elements were released under the map ({@link #releaseGuarded}).
+     * The view it took last is enough: a loop over {@code map.values()} asks for its iterator next.
+     *
+     * @param view the view handed out
+     * @param map  the map it is a view of
+     * @since 1.18.0
+     */
+    @API(status = Status.INTERNAL)
+    public static void viewTaken(Object view, Object map) {
+        GuardedHandOffs.viewTaken(view, map);
+    }
+
+    /**
+     * {@return the map that {@code container} is a view of, when it is the one the calling thread gave {@link #viewTaken}
+     * last, or {@code null}}
+     *
+     * @param container the collection about to be walked
+     * @since 1.18.0
+     */
+    @API(status = Status.INTERNAL)
+    public static @Nullable Object mapBehind(Object container) {
+        return GuardedHandOffs.mapBehind(container);
+    }
+
+    /**
      * Remembers that the calling thread loaded {@code loaded} from {@code owner}'s {@code field}
      * under each exclusive lock it holds (#1814). When it lets go of that lock, what it did while
      * holding it is published to a later take of the same object out of the same field under the
@@ -2067,6 +2093,9 @@ public final class HappensBefore {
 
         /** The locks this thread holds. Read and written by it only. */
         final Holds holds = new Holds();
+
+        /** The view of a plain map this thread took last, for {@link HappensBefore#mapBehind} (#1752). Its own. */
+        GuardedHandOffs.@Nullable ViewTaken lastView;
 
         /** This thread's last step of a counter, for {@link HappensBefore#countReached} (#2266). */
         final CounterKind.LastStep lastCount = new CounterKind.LastStep();

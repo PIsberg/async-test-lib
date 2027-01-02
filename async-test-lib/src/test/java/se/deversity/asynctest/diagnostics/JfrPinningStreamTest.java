@@ -279,7 +279,7 @@ class JfrPinningStreamTest {
         // The walk of a parallel stream's spliterator blocks in the wrapper that lends the run to the stream's threads,
         // which is not named after a hook.
         StackTraceElement user = frame("com.example.Report", "rows", 31);
-        for (String hook : List.of("AgentSleepHooks", "LentPipeline$LentSpliterator", "ReceivingIterators$GuardedIterator", "MapWalkHooks")) {
+        for (String hook : List.of("AgentSleepHooks", "LentPipeline$LentSpliterator", "ReceivingIterators$ReceivingIterator", "MapWalkHooks")) {
             StackTraceElement[] frames = {
                 frame("java.util.concurrent.ForkJoinTask", "awaitDone", 451),
                 frame("se.deversity.asynctest." + hook, "tryAdvance", 110), user};

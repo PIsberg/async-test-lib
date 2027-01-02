@@ -11,6 +11,7 @@ import se.deversity.asynctest.AsyncTestListener;
 import se.deversity.asynctest.AsyncTestListenerRegistry;
 import se.deversity.asynctest.DetectorType;
 import se.deversity.asynctest.E2E;
+import se.deversity.asynctest.telemetry.AttachedAgent;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
 
 import java.io.ByteArrayOutputStream;
@@ -42,9 +43,12 @@ class ConsoleReportRenderingTest {
     /** Text only the full RecordMutableComponentLeak report contains: its "Fix" advice. */
     private static final String PROMPT_REPORT_BODY = "Copy defensively in a compact constructor";
 
+    private final String agentBefore = TelemetryRegistry.agentArguments();
+
     @AfterEach
-    void clearProperty() {
+    void clearPropertyAndAgent() {
         System.clearProperty(RunReporter.FULL_REPORT_PROPERTY);
+        AttachedAgent.sayItWasAttachedWith(agentBefore);
     }
 
     @Test

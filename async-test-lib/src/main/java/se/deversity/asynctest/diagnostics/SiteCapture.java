@@ -178,6 +178,35 @@ public final class SiteCapture {
     }
 
     /**
+     * {@return the live platform threads}
+     *
+     * <p>Ask this, not {@link Thread#getAllStackTraces()}: that puts the threads in a map, so it calls {@code hashCode()} on each,
+     * and one of the program's own class may throw there, or wait (#2383).
+     */
+    static List<Thread> livePlatformThreads() {
+        ThreadGroup root = Thread.currentThread().getThreadGroup();
+        for (ThreadGroup above = root; above != null; above = above.getParent()) {
+            root = above;
+        }
+        Thread[] live = new Thread[root.activeCount() + 16];
+        int count = root.enumerate(live);
+        while (count == live.length) { // more may have started, and those that do not fit are left out
+            live = new Thread[2 * live.length];
+            count = root.enumerate(live);
+        }
+        return List.of(Arrays.copyOf(live, count));
+    }
+
+    /**
+     * {@return where each live platform thread is, the calling one left out} For the same reason read from the JVM.
+     */
+    static List<ThreadInfo> otherPlatformThreads() {
+        long own = Thread.currentThread().threadId();
+        return Arrays.stream(ManagementFactory.getThreadMXBean().dumpAllThreads(false, false))
+                .filter(thread -> thread.getThreadId() != own).toList();
+    }
+
+    /**
      * {@return up to {@code max} frames of {@code trace}, from its first user frame on}
      *
      * <p>The one rule for a detector that prints a captured stack (#858). Skipping a fixed number

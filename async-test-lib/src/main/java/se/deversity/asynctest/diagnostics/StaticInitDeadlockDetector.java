@@ -9,6 +9,7 @@ import se.deversity.vibetags.annotations.AITestDriven;
 import se.deversity.vibetags.annotations.AIThreadSafe;
 
 import java.lang.management.ManagementFactory;
+import java.lang.management.ThreadInfo;
 import java.lang.management.ThreadMXBean;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -53,7 +54,7 @@ import java.util.concurrent.atomic.AtomicReference;
  *       frames in threads that are blocked or waiting. Two threads parked inside two different
  *       class initializers is the signature, and the sample names the classes.
  *
- *       <p>Platform threads come from {@code Thread.getAllStackTraces()}. Virtual threads are not
+ *       <p>Platform threads come from {@code ThreadMXBean.dumpAllThreads}. Virtual threads are not
  *       in that walk, and {@code @AsyncTest} runs its workers on virtual threads by default, so
  *       until issue #376 the zero-instrumentation path saw nothing the test itself did. They now
  *       come from the JVM's own JSON thread dump through {@link VirtualThreadLockGraph}, on JDKs
@@ -389,7 +390,7 @@ public final class StaticInitDeadlockDetector {
     /**
      * One pass over the live threads, platform and virtual, with no state filter.
      *
-     * <p>Platform threads come from {@code Thread.getAllStackTraces()}. Virtual threads are not in
+     * <p>Platform threads come from {@code ThreadMXBean.dumpAllThreads}. Virtual threads are not in
      * that walk, and the runner uses them by default, so they come from the JVM's own JSON thread
      * dump through {@link VirtualThreadLockGraph}. On a JDK whose dump omits thread state that
      * source yields nothing and only platform threads are sampled.
@@ -415,12 +416,10 @@ public final class StaticInitDeadlockDetector {
     /** {@return every live platform thread currently inside a class initializer, from one stack walk} */
     private static List<Parked> platformParkedInInitializer() {
         List<Parked> found = new ArrayList<>();
-        for (Map.Entry<Thread, StackTraceElement[]> e : Thread.getAllStackTraces().entrySet()) {
-            Thread t = e.getKey();
-            if (t.threadId() == Thread.currentThread().threadId()) continue;
-            for (StackTraceElement f : e.getValue()) {
+        for (ThreadInfo thread : SiteCapture.otherPlatformThreads()) {
+            for (StackTraceElement f : thread.getStackTrace()) {
                 if (CLINIT.equals(f.getMethodName())) {
-                    found.add(new Parked(t.threadId(), t.getName(), t.getState(), f.getClassName(), false));
+                    found.add(new Parked(thread.getThreadId(), thread.getThreadName(), thread.getThreadState(), f.getClassName(), false));
                     break;
                 }
             }

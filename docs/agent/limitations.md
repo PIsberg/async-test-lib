@@ -90,7 +90,8 @@ Part of the [Agent Instrumentation Guide](../AGENT.md).
   accepted). A wrapper that recorded each element as the receiver read it would change the class the
   receiver sees, and not reading the source at all would drop the publication, so a consumer of those
   elements would be reported racing with their producer. The double read happens only when the
-  receiver is a `Queue`, publishes its elements, or a detector that reads values is on.
+  receiver is a `Queue`, publishes its elements, or a detector that reads values is on, and when the source publishes
+  them or the thread holds a lock (#1752).
 - **A serializable method reference is not woven.** A method reference such as `builder::append`
 or `lock::lock` compiles to an `invokedynamic`, and the JVM makes the call from a hidden class
   no agent can weave. The weaver points the lambda factory at the hook instead, so those calls are

@@ -82,9 +82,7 @@ class OwnHashWeavingTest {
         try {
             String found = findings.violationsFrom("AtomicityValidator").toString();
             assertAll(
-                    () -> assertEquals(List.of(), OwnHashBean.ASKED.stream()
-                            // Byte Buddy notes the thread it transforms a class on by the thread's own hash.
-                            .filter(caller -> !caller.contains("net.bytebuddy")).distinct().toList(), "who asked for a hash"),
+                    () -> assertEquals(List.of(), OwnHashBean.ASKED.stream().distinct().toList(), "who asked for a hash"),
                     () -> assertTrue(found.contains(".sharedByTwo"), "two threads that equal each other are two: " + found));
         } finally {
             findings.close();
