@@ -586,7 +586,11 @@ SLF4J's `MDC.get`, `put`, `putCloseable`, `remove`, `clear` and `setContextMap`,
 A static initializer's collection calls are not rewritten, as its field accesses are not under
 `fields=true`. The JVM runs it once, under the class's initialization lock, and no other thread
 reads what it builds until it has returned, so a table it fills cannot race with the reads that
-follow.
+follow. A method reference it stores in a static field, `static final BiConsumer<List<String>, String>
+ADD = List::add`, is the exception, since it is called later by any thread (#2381). Two such are still
+not seen: one that captures its receiver (`ADD = SHARED::add`), and one put into a field through
+something else (`Map.of("add", List::add)`). Nor is one of a class that was initialized before the agent
+attached, which keeps the reference it made; an agent given at startup has no such class.
 
 The same goes for a private helper that only the static initializer calls, directly or through
 other such helpers, like FreeMarker's `putBI` (#1616). The agent reads the class first to find

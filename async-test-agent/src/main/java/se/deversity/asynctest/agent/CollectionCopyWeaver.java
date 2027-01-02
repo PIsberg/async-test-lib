@@ -30,8 +30,7 @@ import net.bytebuddy.jar.asm.Type;
  * <p>A reference to such a constructor or method, {@code ArrayList::new}, is called from a class the JVM makes and no
  * agent can weave. Its {@code invokedynamic} captures the constructor as a {@code MethodHandle}, pushed by an
  * {@code LDC} before it, and names {@code copy(MethodHandle, Object)}, which makes the call between the two hooks
- * (#2376). That is done in a static initializer too, where the copies themselves are left alone: what it keeps in a
- * constant is called later, by any thread.
+ * (#2376). In a static initializer that is all that is woven, for a reference it keeps ({@link KeptReferences}).
  */
 final class CollectionCopyWeaver extends InstructionWeaver {
 
@@ -81,15 +80,14 @@ final class CollectionCopyWeaver extends InstructionWeaver {
 
     @Override
     MethodVisitor weaving(String name, MethodVisitor delegate) {
-        return new CopyVisitor(delegate, hookOwner, "<clinit>".equals(name));
+        CopyVisitor copies = new CopyVisitor(delegate, hookOwner);
+        // No other thread reads what a static initializer builds, as for its other collection calls.
+        return "<clinit>".equals(name) ? new KeptReferences(delegate, copies, CopyVisitor::names) : copies;
     }
 
     private static final class CopyVisitor extends MethodVisitor {
 
         private final String hookOwner;
-
-        /** No other thread reads what a static initializer builds, as for its other collection calls. */
-        private final boolean onlyReferences;
 
         /** The {@code new} expressions not yet initialised, innermost first: the type, or "" when no {@code DUP} followed. */
         private final Deque<String> open = new ArrayDeque<>();
@@ -97,10 +95,15 @@ final class CollectionCopyWeaver extends InstructionWeaver {
         /** The type of the {@code NEW} that was the instruction before this one, or "". */
         private String justOpened = "";
 
-        CopyVisitor(MethodVisitor delegate, String hookOwner, boolean onlyReferences) {
+        CopyVisitor(MethodVisitor delegate, String hookOwner) {
             super(Opcodes.ASM9, delegate);
             this.hookOwner = hookOwner;
-            this.onlyReferences = onlyReferences;
+        }
+
+        /** {@return whether this is a method reference to a copying constructor or method} */
+        static boolean names(Handle bootstrap, Object[] arguments) {
+            Handle named = LambdaImplementations.replaceableImplementation(bootstrap, arguments);
+            return named != null && copies(named);
         }
 
         @Override
@@ -154,15 +157,14 @@ final class CollectionCopyWeaver extends InstructionWeaver {
         @Override
         public void visitInvokeDynamicInsn(String name, String descriptor, Handle bootstrap, Object... arguments) {
             justOpened = "";
-            Handle named = LambdaImplementations.replaceableImplementation(bootstrap, arguments);
-            if (named == null || !descriptor.startsWith("()") || !copies(named)) {
+            if (!descriptor.startsWith("()") || !names(bootstrap, arguments)) {
                 super.visitInvokeDynamicInsn(name, descriptor, bootstrap, arguments);
                 return;
             }
             Object[] redirected = arguments.clone();
             redirected[1] = new Handle(Opcodes.H_INVOKESTATIC, hookOwner, "copy",
                     "(Ljava/lang/invoke/MethodHandle;Ljava/lang/Object;)Ljava/lang/Object;", false);
-            super.visitLdcInsn(named);
+            super.visitLdcInsn(arguments[1]);
             super.visitInvokeDynamicInsn(name, "(Ljava/lang/invoke/MethodHandle;" + descriptor.substring(1), bootstrap, redirected);
         }
 
@@ -178,7 +180,7 @@ final class CollectionCopyWeaver extends InstructionWeaver {
             boolean constructor = opcode == Opcodes.INVOKESPECIAL && "<init>".equals(name);
             // Nothing open: a super(...) or this(...).
             String opened = constructor && !open.isEmpty() ? open.pop() : "";
-            if (onlyReferences || !copies(opcode, owner, name, descriptor)) {
+            if (!copies(opcode, owner, name, descriptor)) {
                 super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
                 return;
             }

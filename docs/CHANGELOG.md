@@ -81,6 +81,9 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   as a synchronized wrapper's are, but since JDK 9 their iterators are safe beside a writer, and its javadoc says so.
 - **Nor a walk of a part of a `synchronizedSortedMap` made under the lock of the map** (#2380), which is how the
   javadoc of `Collections.synchronizedSortedMap` says to walk a `subMap`, `headMap` or `tailMap`.
+- **With `collections=true`, a call through a method reference kept in a constant is seen** (#2381), such as
+  `static final BiConsumer<List<String>, String> ADD = List::add`. The agent skipped the static initializer that
+  makes it, so four threads adding through it to one `ArrayList` under no lock drew nothing.
 - **The README's first example passed on the race it shows** (#2371). It set `failOn = FailOn.CRITICAL` and said that
   makes a finding fail the test, but the race is `HIGH`, so the run printed it and was green. It says
   `FailOn.HIGH` now, in the Maven and the Gradle quick start.

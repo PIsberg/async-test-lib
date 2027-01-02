@@ -6,6 +6,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.PriorityQueue;
 import java.util.SortedSet;
 import java.util.TreeSet;
@@ -68,6 +69,9 @@ public class CollectionCopySample extends ArrayList<Object> {
     public static String amongTwoSlotValues(Collection<?> source, long before, double after) {
         return before + after + String.valueOf(new ArrayList<>(source)) + before;
     }
+
+    /** Copied by the static initializer through a reference it does not keep, and left alone as the one above. */
+    static final Object USED = Optional.of(List.of("used")).map(ArrayList::new).get();
 
     /** A reference kept by the static initializer and called by whoever comes later (#2376). */
     static final Function<Collection<Object>, List<Object>> KEPT = ArrayList::new;
