@@ -6,6 +6,7 @@ import se.deversity.asynctest.diagnostics.NonAtomicConcurrentMapUpdateDetector;
 import se.deversity.asynctest.diagnostics.TrustTier;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -2114,13 +2115,21 @@ class AgentMapCheckThenActHooksTest {
 
     private static final Consumer<Map<Object, Object>> VALUES = map -> AgentCollectionHooks.mapValues(map).forEach(v -> { });
 
+    /** A copy as the agent weaves it, the call to {@code copied} aside. */
+    private static Map<Object, Object> copyOf(Map<Object, Object> map) {
+        AgentCopyHooks.copying(map);
+        return new HashMap<>(map);
+    }
+
     @Test
     @DisplayName("an entry put in between a walk and the walker's clear is reported, however either is made (#2013)")
     void anEntryClearedUnseenIsReported() throws InterruptedException {
         List<Consumer<Map<Object, Object>>> walks = List.of(VALUES,
                 map -> AgentCollectionHooks.mapEntrySet(map).forEach(e -> { }),
                 map -> AgentCollectionHooks.mapKeySet(map).forEach(k -> { }),
-                map -> AgentCollectionHooks.mapForEach(map, (k, v) -> { }));
+                map -> AgentCollectionHooks.mapForEach(map, (k, v) -> { }),
+                map -> AgentCopyHooks.copied(map, copyOf(map)),
+                map -> AgentCollectionHooks.mapPutAll(new HashMap<>(), map));
         List<Consumer<Map<Object, Object>>> puts = List.of(
                 map -> AgentCollectionHooks.mapPut(map, "late", "open"),
                 map -> AgentCollectionHooks.mapPutIfAbsent(map, "late", "open"),
@@ -2271,6 +2280,31 @@ class AgentMapCheckThenActHooksTest {
             }
         });
         assertFalse(clearedAfterAWalk(reportOf(context)), "the walk under the lock saw the late entry");
+    }
+
+    @Test
+    @DisplayName("nor is a view copied under the lock, as a batch is taken out of a map (#2013)")
+    void aCopyAndClearUnderTheLockIsSilent() throws InterruptedException {
+        Map<Object, Object> map = Collections.synchronizedMap(open());
+        AsyncTestContext context = newContext();
+        java.util.concurrent.atomic.AtomicInteger roles = new java.util.concurrent.atomic.AtomicInteger();
+        together(context, meet -> {
+            boolean walks = roles.getAndIncrement() == 0;
+            Collection<Object> view = walks ? AgentCollectionHooks.mapValues(map) : List.of();
+            meet.run();
+            if (!walks) {
+                AgentCollectionHooks.mapPut(map, "late", "open");
+            }
+            meet.run();
+            if (walks) {
+                synchronized (map) {
+                    AgentCopyHooks.copying(view);
+                    AgentCopyHooks.copied(view, new ArrayList<>(view));
+                    AgentCollectionHooks.mapClear(map);
+                }
+            }
+        });
+        assertFalse(clearedAfterAWalk(reportOf(context)), "the copy under the lock holds the late entry");
     }
 
     private static Iterable<Object> iterable(java.util.Collection<Object> view) {

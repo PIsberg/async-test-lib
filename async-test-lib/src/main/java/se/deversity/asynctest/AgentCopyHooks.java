@@ -42,8 +42,17 @@ public final class AgentCopyHooks {
      */
     public static void copying(@Nullable Object source) {
         ControlledSchedule.point();
-        if (source instanceof Collection || source instanceof Map) { // Kotlin copies any Iterable
+        reading(source);
+    }
+
+    /** A read of the whole source, as {@code toArray} is, and a walk of the map it is or came out of (#2013). */
+    private static void reading(@Nullable Object source) {
+        if (source instanceof Map<?, ?> map) {
+            AgentCollectionHooks.record(map, "copy", false);
+            MapWalkHooks.walked(map, null);
+        } else if (source instanceof Collection) { // Kotlin copies any Iterable
             AgentCollectionHooks.record(source, "copy", false);
+            MapWalkHooks.used(source, true);
         }
     }
 
@@ -82,9 +91,7 @@ public final class AgentCopyHooks {
      *                  the source
      */
     static void addingAll(@Nullable Object receiver, @Nullable Object source, ClassValue<Boolean> byTheJdk) {
-        if (source instanceof Collection || source instanceof Map) {
-            AgentCollectionHooks.record(source, "copy", false);
-        }
+        reading(source);
         if (receiver != null && byTheJdk.get(receiver.getClass()) && walksItsSource(receiver, false)) {
             walked(source);
         }

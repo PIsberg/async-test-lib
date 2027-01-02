@@ -28,9 +28,9 @@ import se.deversity.asynctest.report.Violation;
  * nothing. An entry the walking thread looked up was seen, and one another thread takes out again
  * before the clear was not lost.
  *
- * <p>A walk begins when the view is taken, since a copy such as {@code new ArrayList<>(map.values())}
- * reads it out of the hooks' sight, and begins again when woven code iterates the view: a view taken
- * before a lock and walked under it is walked from there. No lock is asked about. The entry went in
+ * <p>A walk begins when the view is taken, since code that is not woven may read it out of the hooks'
+ * sight, and begins again when woven code iterates or copies the view: a view taken before a lock and
+ * walked under it is walked from there. A copy of the map itself, {@code new HashMap<>(map)}, is a walk too. No lock is asked about. The entry went in
  * between the walk and the clear, so no lock both threads take covered the two.
  *
  * <p>A put reads the walks under way before it calls the map, so one that began before the walk
@@ -150,7 +150,7 @@ final class SnapshotThenClear {
     }
 
     /**
-     * Notes that the calling thread took {@code view} of {@code map}, or walks the map itself when
+     * Notes that the calling thread took {@code view} of {@code map}, or walks or copies the map itself when
      * {@code view} is {@code null}. Not a {@code WeakHashMap}, whose late keys would be kept alive.
      */
     void walked(Map<?, ?> map, @Nullable Object view) {
