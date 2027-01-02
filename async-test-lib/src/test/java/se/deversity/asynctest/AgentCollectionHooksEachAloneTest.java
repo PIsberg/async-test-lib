@@ -4,17 +4,25 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
+import java.util.NoSuchElementException;
 import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -52,12 +60,17 @@ class AgentCollectionHooksEachAloneTest {
                 AsyncTestContext.uninstall();
             }
         });
+        AtomicReference<Throwable> failed = new AtomicReference<>();
+        thread.setUncaughtExceptionHandler((ignored, thrown) -> failed.set(thrown)); // an assertion in the body fails the test
         thread.start();
         try {
             thread.join();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException(e);
+        }
+        if (failed.get() != null) {
+            throw new AssertionError("the body failed", failed.get());
         }
     }
 
@@ -131,6 +144,100 @@ class AgentCollectionHooksEachAloneTest {
         Queue<Object> poll = new LinkedList<>();
         assertTrue(twoWritersReport(() -> AgentCollectionHooks.queuePoll(poll)),
                 "poll removes the head, so it is a write even when the queue is empty");
+    }
+
+    @Test
+    @DisplayName("each hook that sorts, or writes at a position, sorts or writes there and reaches the detector")
+    void sortsAndPositionedWritesAreRecorded() {
+        List<Object> sorted = new ArrayList<>(List.of("b", "a", "c"));
+        assertTrue(twoWritersReport(() -> AgentCollectionHooks.listSort(sorted, Collections.reverseOrder())), "List.sort");
+        assertEquals(List.of("c", "b", "a"), sorted, "in the order it was given");
+
+        List<Object> natural = new ArrayList<>(List.of("b", "a", "c"));
+        assertTrue(twoWritersReport(() -> AgentCollectionHooks.collectionsSort(natural)), "Collections.sort(List)");
+        assertEquals(List.of("a", "b", "c"), natural, "in the elements' own order");
+
+        List<Object> compared = new ArrayList<>(List.of("b", "a", "c"));
+        assertTrue(twoWritersReport(() -> AgentCollectionHooks.collectionsSort(compared, Collections.reverseOrder())),
+                "Collections.sort(List, Comparator)");
+        assertEquals(List.of("c", "b", "a"), compared, "in the order it was given");
+
+        List<Object> removed = new ArrayList<>(List.of("a", "b", "c"));
+        assertTrue(twoWritersReport(() -> AgentCollectionHooks.listRemoveAt(removed, 0)), "List.remove(int)");
+        assertEquals(List.of("c"), removed, "two threads took the first element each");
+
+        EnumMap<TimeUnit, Object> constants = new EnumMap<>(TimeUnit.class);
+        assertTrue(twoWritersReport(() -> AgentCollectionHooks.enumMapPut(constants, TimeUnit.DAYS, "v")), "EnumMap.put");
+        assertEquals("v", AgentCollectionHooks.enumMapPut(constants, TimeUnit.DAYS, "w"), "put answers what it displaced");
+        assertEquals(Map.of(TimeUnit.DAYS, "w"), constants);
+    }
+
+    @Test
+    @DisplayName("a set made from a map is as safe as the map, where the map can be read (#1690)")
+    void aSetFromAMapIsJudgedByTheMap() {
+        Set<Object> plain = Collections.newSetFromMap(new HashMap<>());
+        assertTrue(twoWritersReport(() -> AgentCollectionHooks.collectionAdd(plain, "e")), "a HashMap synchronizes nothing");
+
+        // The agent opens java.util to the library. Without that the set cannot be told from the one above.
+        boolean readable = Collections.class.getModule().isOpen("java.util", AgentCollectionHooks.class.getModule());
+        Set<Object> safe = Collections.newSetFromMap(new ConcurrentHashMap<>());
+        assertEquals(!readable, twoWritersReport(() -> AgentCollectionHooks.collectionAdd(safe, "e")),
+                "java.util open to the library: " + readable);
+    }
+
+    @Test
+    @DisplayName("two threads that each found an element missing from a synchronized list and added it are reported, unless one lock held both calls (#1159)")
+    void aCheckThenAddOnASynchronizedListNeedsALock() {
+        for (boolean locked : List.of(false, true)) {
+            List<Object> list = Collections.synchronizedList(new ArrayList<>());
+            AsyncTestContext ctx = new AsyncTestContext(
+                    AsyncTestConfig.builder().detectSynchronizedCollectionIteration(true).build());
+            Runnable addIfAbsent = () -> {
+                if (!AgentCollectionHooks.collectionContains(list, "x")) {
+                    AgentCollectionHooks.collectionAdd(list, "x");
+                }
+            };
+            for (int i = 0; i < 2; i++) {
+                onItsOwnThread(ctx, () -> {
+                    if (locked) {
+                        synchronized (list) {
+                            addIfAbsent.run();
+                        }
+                    } else {
+                        addIfAbsent.run();
+                    }
+                });
+                list.clear(); // off the hooks, so that the next thread finds it missing too
+            }
+            assertEquals(!locked, ctx.synchronizedCollectionIterationDetector.analyze().hasIssues(), "locked: " + locked);
+        }
+    }
+
+    @Test
+    @DisplayName("a thread that saw a head and then finds the queue empty is reported, and still gets the exception")
+    void aHeadTakenInBetweenIsReported() {
+        for (boolean removes : List.of(false, true)) {
+            for (boolean looked : List.of(false, true)) {
+                Queue<Object> queue = new LinkedBlockingQueue<>(List.of("head"));
+                AsyncTestContext ctx = new AsyncTestContext(
+                        AsyncTestConfig.builder().detectBlockingQueueIssues(true).build());
+                onItsOwnThread(ctx, () -> {
+                    if (looked) {
+                        assertEquals("head", AgentCollectionHooks.queuePeek(queue));
+                    }
+                    onItsOwnThread(ctx, () -> AgentCollectionHooks.queuePoll(queue));
+                    assertThrows(NoSuchElementException.class, () -> {
+                        if (removes) {
+                            AgentCollectionHooks.queueRemove(queue);
+                        } else {
+                            AgentCollectionHooks.queueElement(queue);
+                        }
+                    });
+                });
+                assertEquals(looked, ctx.blockingQueueDetector.analyze().hasIssues(),
+                        "looked first: " + looked + ", then " + (removes ? "remove" : "element"));
+            }
+        }
     }
 
     @Test
